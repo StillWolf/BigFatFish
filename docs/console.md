@@ -48,6 +48,49 @@ bash fishctl console --allow-host fish.example.com
 
 由反向代理负责 TLS 和额外的访问控制。直接 `--bind 0.0.0.0` 会以明文传输口令，启动时会给出警告。
 
+**挂在已有网关的子路径下**：页面使用相对地址，可以由反向代理挂在 `/fish/` 等前缀下。Nginx 示例（`auth_request` 一行换成网关已有的登录校验；没有的话去掉）：
+
+```nginx
+location = /fish { return 308 /fish/; }
+location ^~ /fish/ {
+    auth_request /_auth/check;            # 网关自己的登录（可选）
+    proxy_pass http://127.0.0.1:18190/;   # 末尾的 / 会去掉 /fish 前缀
+    proxy_set_header Host 127.0.0.1:18190; # 与控制台的 Host 校验一致
+    proxy_buffering off;
+    client_max_body_size 8k;
+}
+```
+
+控制台在另一台机器上时，可以从那台机器建反向隧道：`ssh -N -R 127.0.0.1:<网关端口>:127.0.0.1:18190 网关`，再让 Nginx 指向网关的本地端口。
+
+## 手工（非 Docker）部署
+
+不使用 `install.sh`/Docker、而是手工在宿主机上启动各进程时，在私有文件 `data/console/console.json` 里描述部署方式：
+
+```json
+{
+  "mode": "native",
+  "dataDir": "data",
+  "logs": [
+    {"id": "dsh", "label": "主模型 / QQ 桥", "path": "/srv/fish/logs/dsh.log"}
+  ],
+  "processes": [
+    {"id": "dsh", "label": "主模型 / QQ 桥", "match": "dsh web"}
+  ],
+  "actions": [
+    {"id": "restart-dsh", "label": "重启 DSH", "argv": ["bash", "scripts/restart-dsh.sh"],
+     "group": "服务", "timeout": 120, "mutating": true, "confirm": "重启 DSH，聊天会短暂中断。继续？"}
+  ]
+}
+```
+
+- `dataDir`：状态监控写 `health/`、`usage/` 的目录，相对项目根目录。
+- `logs`：可在日志页查看的文件；只能看这里列出的文件。
+- `processes`：按命令行包含的文字匹配进程，概览页显示是否在运行、运行时长和内存；省略时使用内置的组件列表。页面只返回 PID、时长和内存，不返回命令行参数。
+- `actions`：控制页的按钮。`argv` 直接执行（不经过 shell），工作目录是项目根目录。写了 `actions` 就只提供这些命令，不再提供 fishctl 命令。**不要把会发送消息的脚本放进来。**
+
+`console.json` 在 `data/` 下，不会进入 git 或源码包。修改后重启控制台生效。
+
 ## 参数
 
 | 参数 / 环境变量 | 默认 | 说明 |
@@ -57,3 +100,4 @@ bash fishctl console --allow-host fish.example.com
 | `--allow-host` / `FISH_CONSOLE_ALLOWED_HOSTS` | 无 | 额外允许的 Host 头，逗号分隔；回环监听时自动允许 127.0.0.1/localhost，用于防 DNS 重绑定 |
 | `--show-token` | — | 在终端显示访问口令 |
 | `FISH_CONSOLE_TOKEN` | 自动生成 | 固定访问口令 |
+| `FISH_CONSOLE_CONFIG` | `data/console/console.json` | 部署描述文件位置 |

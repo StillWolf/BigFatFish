@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import subprocess
 import time
 import unittest
 import urllib.error
@@ -32,7 +33,8 @@ class ConsoleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='fish-console-check-')
         root = Path(self.tmp.name)
-        self.saved = {k: getattr(console_mod, k) for k in ('PROJECT', 'APP_DATA', 'TOKEN_PATH')}
+        self.saved = {k: getattr(console_mod, k) for k in ('PROJECT', 'APP_DATA', 'TOKEN_PATH', 'CONFIG_PATH')}
+        console_mod.CONFIG_PATH = None
         console_mod.PROJECT, console_mod.APP_DATA = root, root / 'data/app'
         console_mod.TOKEN_PATH = root / 'data/console/token'
         (root / '.env').write_text('DEEPSEEK_API_KEY=sk-syntheticsecretvalue123\nFISH_STATUS_PORT=1\n')
@@ -108,7 +110,7 @@ class ConsoleTests(unittest.TestCase):
     def test_mutating_commands_are_serialized(self):
         slow = Path(self.tmp.name) / 'slow'
         slow.write_text('#!/bin/sh\nsleep 1\n'); slow.chmod(0o700)
-        self.console.jobs.fishctl = ['sh', str(slow)]
+        self.console.settings.actions['restart-fish']['argv'] = ['sh', str(slow)]
         self.assertEqual(self.call('/api/actions/restart-fish', 'POST')[0], 202)
         self.assertEqual(self.call('/api/actions/restart-napcat', 'POST')[0], 409)
         self.assertEqual(self.call('/api/actions/status', 'POST')[0], 202)
@@ -117,6 +119,44 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(console_mod.parse_compose_ps('[{"Service":"fish","State":"running"}]')[0]['Service'], 'fish')
         rows = console_mod.parse_compose_ps('{"Service":"fish"}\n{"Service":"napcat"}\n')
         self.assertEqual([r['Service'] for r in rows], ['fish', 'napcat'])
+
+    def test_native_layout_uses_private_settings(self):
+        root = Path(self.tmp.name)
+        nap = '%d.%04d' % (30 + os.getpid() % 50, int(time.time() * 1000) % 10000)  # unique sleep argument
+        (root / 'data/health').mkdir(parents=True)
+        (root / 'data/health/events.jsonl').write_text(json.dumps({'at': 2, 'component': 'tts', 'state': 'ready'}) + '\n')
+        (root / 'host.log').write_text('native line\n')
+        (root / 'data/console').mkdir(parents=True)
+        (root / 'data/console/console.json').write_text(json.dumps({'mode': 'native', 'dataDir': 'data',
+            'logs': [{'id': 'dsh', 'label': 'DSH', 'path': str(root / 'host.log')}, {'id': '../bad', 'path': '/etc/passwd'}],
+            'processes': [{'id': 'sleeper', 'label': '测试进程', 'match': 'sleep ' + nap}],
+            'actions': [{'id': 'hello', 'label': '问候', 'argv': ['sh', '-c', 'echo native-ok'], 'mutating': False},
+                        {'id': 'shell', 'argv': 'rm -rf /'}]}))
+        sleeper = subprocess.Popen(['sleep', nap])
+        try:
+            settings = console_mod.Settings.load(['unused'])
+            self.assertEqual(settings.mode, 'native')
+            self.assertEqual(list(settings.logs), ['dsh'])
+            self.assertEqual(list(settings.actions), ['hello'])
+            self.console.settings = settings
+            self.console.jobs.actions = settings.actions
+            _, body = self.call('/api/overview')
+            self.assertEqual(body['mode'], 'native')
+            self.assertEqual(body['events'][0]['component'], 'tts')
+            proc = body['processes'][0]
+            self.assertTrue(proc['running']); self.assertEqual(proc['pid'], sleeper.pid)
+            self.assertNotIn(nap, json.dumps(body))
+            self.assertEqual(self.call('/api/logs?source=dsh')[1]['lines'], ['native line'])
+            self.assertEqual(self.call('/api/actions/status', 'POST')[0], 404)
+            code, job = self.call('/api/actions/hello', 'POST')
+            self.assertEqual(code, 202)
+            for _ in range(100):
+                _, job = self.call('/api/jobs/' + job['id'])
+                if job['state'] != 'running': break
+                time.sleep(.05)
+            self.assertIn('native-ok', job['output'])
+        finally:
+            sleeper.kill(); sleeper.wait()
 
     def test_token_file_is_private(self):
         os.environ.pop('FISH_CONSOLE_TOKEN', None)

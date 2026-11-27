@@ -125,10 +125,12 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
 
     <div class="two" style="margin-top:12px">
       <div>
+        <div id="containerBlock">
         <h2>容器</h2>
         <div class="card"><table><thead><tr><th>服务</th><th>状态</th><th>健康</th><th>运行时长</th></tr></thead><tbody id="containers"></tbody></table></div>
-        <h2>容器内进程</h2>
-        <div class="card"><table><thead><tr><th>组件</th><th>状态</th><th class="num">退出码</th></tr></thead><tbody id="services"></tbody></table>
+        </div>
+        <h2 id="servicesTitle">容器内进程</h2>
+        <div class="card"><table><thead><tr><th>组件</th><th>状态</th><th class="num">详情</th></tr></thead><tbody id="services"></tbody></table>
           <div class="note" id="supervisorNote"></div></div>
         <h2>浏览摘要 Token 用量（近 7 天）</h2>
         <div class="card"><table><thead><tr><th>来源</th><th class="num">调用</th><th class="num">输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead><tbody id="usage"></tbody></table>
@@ -156,7 +158,7 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
       <button class="btn" id="logLoad" type="button">读取</button>
     </div>
     <pre class="term" id="logView">选择日志来源后读取。</pre>
-    <div class="note">已屏蔽本机 .env 中的口令与常见凭据格式。组件日志来自 data/app/logs，容器日志来自 docker compose logs。</div>
+    <div class="note">已屏蔽本机 .env 与环境变量中的口令和常见凭据格式。</div>
   </section>
 
   <section id="tab-control" hidden>
@@ -170,7 +172,7 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
       <div>
         <h2>最近任务</h2>
         <div class="card"><table class="joblist"><thead><tr><th>命令</th><th>状态</th><th>开始</th></tr></thead><tbody id="jobs"></tbody></table></div>
-        <div class="note">只提供白名单内的 fishctl 命令；不会发送聊天、登录或发布第三方内容。控制类命令同一时间只运行一个。</div>
+        <div class="note">只提供白名单内的命令；不会发送聊天、登录或发布第三方内容。控制类命令同一时间只运行一个。</div>
       </div>
     </div>
   </section>
@@ -204,7 +206,8 @@ const hash = new URLSearchParams(location.hash.slice(1));
 if (hash.get('token')) { token = hash.get('token'); sessionStorage.setItem(KEY, token); history.replaceState(null, '', location.pathname); }
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, {...opts, cache: 'no-store', headers: {Authorization: 'Bearer ' + token, ...(opts.headers || {})}});
+  // Relative URL so the page also works behind a reverse-proxy prefix such as /fish/.
+  const r = await fetch(path.replace(/^\//, ''), {...opts, cache: 'no-store', headers: {Authorization: 'Bearer ' + token, ...(opts.headers || {})}});
   if (r.status === 401) { showLogin('口令无效或已更换'); throw new Error('unauthorized'); }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(body.error || ('HTTP ' + r.status)), {status: r.status});
@@ -270,8 +273,8 @@ function renderCards(s, monitorReachable) {
 function renderOverview(v) {
   const s = v.monitor.status || {};
   const banners = [];
-  if (!v.monitor.reachable) banners.push(el('div', {class: 'banner', text: '无法连接容器内的状态监控（' + (v.links.find(l => l.label === '运行状态页')?.port) + ' 端口），以下为最近一次落盘的状态。'}));
-  if (!v.containers.available) banners.push(el('div', {class: 'banner warn', text: 'Docker 不可用或当前用户无权访问，容器状态与控制命令可能失败。'}));
+  if (!v.monitor.reachable) banners.push(el('div', {class: 'banner', text: '无法连接状态监控（' + (v.links.find(l => l.label === '运行状态页')?.port) + ' 端口），以下为最近一次落盘的状态。'}));
+  if (v.mode !== 'native' && !v.containers.available) banners.push(el('div', {class: 'banner warn', text: 'Docker 不可用或当前用户无权访问，容器状态与控制命令可能失败。'}));
   $('#banners').replaceChildren(...banners);
   if (v.config.botName) $('#botName').textContent = v.config.botName;
   renderCards(s, v.monitor.reachable);
@@ -282,12 +285,20 @@ function renderOverview(v) {
       el('td', {text: c.Health || '—'}), el('td', {text: c.Status || c.RunningFor || ''}));
   }) : [el('tr', {}, el('td', {colspan: 4, class: 'empty', text: '没有读取到容器'}))]));
 
-  const svc = Object.entries(v.supervisor.services || {});
-  $('#services').replaceChildren(...(svc.length ? svc.map(([name, r]) => el('tr', {}, el('td', {text: name}),
-    el('td', {}, el('span', {class: 'pill ' + (r.running ? 'ok' : name === 'speech-model' && r.exitCode === 0 ? 'ok' : 'bad'),
-      text: r.running ? '运行中' : name === 'speech-model' && r.exitCode === 0 ? '已完成' : '已退出'})),
-    el('td', {class: 'num', text: r.exitCode ?? ''}))) : [el('tr', {}, el('td', {colspan: 3, class: 'empty', text: '尚无进程记录'}))]));
-  $('#supervisorNote').textContent = v.supervisor.updatedAt ? '进程表更新于 ' + fmtTime(v.supervisor.updatedAt) + (v.now - v.supervisor.updatedAt > 30 ? '（已过期，容器可能未运行）' : '') : '';
+  const native = v.mode === 'native';
+  $('#containerBlock').hidden = native;
+  $('#servicesTitle').textContent = native ? '进程（本机部署）' : '容器内进程';
+  const dur = s => s === null || s === undefined ? '' : s < 3600 ? Math.round(s / 60) + ' 分钟' : s < 86400 ? (s / 3600).toFixed(1) + ' 小时' : (s / 86400).toFixed(1) + ' 天';
+  const svcRows = v.processes.length ? v.processes.map(p => el('tr', {}, el('td', {text: p.label}),
+      el('td', {}, el('span', {class: 'pill ' + (p.running ? 'ok' : 'bad'), text: p.running ? '运行中' : '未运行'})),
+      el('td', {class: 'num', text: p.running ? `已运行 ${dur(p.uptimeSeconds)} · ${p.rssMB} MB` + (p.count > 1 ? ` · ${p.count} 个进程` : '') : ''})))
+    : Object.entries(v.supervisor.services || {}).map(([name, r]) => el('tr', {}, el('td', {text: name}),
+      el('td', {}, el('span', {class: 'pill ' + (r.running ? 'ok' : name === 'speech-model' && r.exitCode === 0 ? 'ok' : 'bad'),
+        text: r.running ? '运行中' : name === 'speech-model' && r.exitCode === 0 ? '已完成' : '已退出'})),
+      el('td', {class: 'num', text: r.exitCode === null || r.exitCode === undefined ? '' : '退出码 ' + r.exitCode})));
+  $('#services').replaceChildren(...(svcRows.length ? svcRows : [el('tr', {}, el('td', {colspan: 3, class: 'empty', text: '尚无进程记录'}))]));
+  $('#supervisorNote').textContent = native ? '按命令行匹配本机进程；状态卡片的判断来自状态监控。' :
+    v.supervisor.updatedAt ? '进程表更新于 ' + fmtTime(v.supervisor.updatedAt) + (v.now - v.supervisor.updatedAt > 30 ? '（已过期，容器可能未运行）' : '') : '';
 
   const usage = Object.entries(s.usage?.sources || {});
   $('#usage').replaceChildren(...(usage.length ? usage.map(([k, u]) => el('tr', {}, el('td', {text: k === 'bilibili' ? 'B站' : k === 'xiaohongshu' ? '小红书' : k}),
@@ -304,7 +315,7 @@ function renderOverview(v) {
     [el('li', {class: 'empty', text: '暂无状态变化记录'})]));
 
   const c = v.config;
-  if (!c.available) $('#config').replaceChildren(el('div', {class: 'empty', text: '未找到 data/fish.config.json，请先运行 bash install.sh'}));
+  if (!c.available) $('#config').replaceChildren(el('div', {class: 'empty', text: '未找到 data/fish.config.json（手工部署可能不使用这个文件）。'}));
   else {
     const featNames = {activities: '作息', diary: '日记', bilibili: 'B站', xiaohongshu: '小红书', tts: '语音', wechat: '微信'};
     $('#config').replaceChildren(
@@ -415,9 +426,7 @@ $('#refreshBtn').addEventListener('click', () => { loadOverview(); if (tab === '
 async function boot() {
   const meta = await api('/api/actions');
   actions = meta.actions;
-  const label = {dsh: '主模型 / QQ 桥 (dsh)', activities: '作息 (activities)', diary: '日记 (diary)', tts: '语音 (tts)', bilibili: 'B站 (bilibili)',
-    xiaohongshu: '小红书 (xiaohongshu)', 'speech-model': '语音模型下载', monitor: '状态监控', 'container:fish': '容器 · fish', 'container:napcat': '容器 · napcat', 'container:wechat': '容器 · wechat'};
-  $('#logSource').replaceChildren(...meta.logs.map(s => el('option', {value: s, text: label[s] || s})));
+  $('#logSource').replaceChildren(...meta.logs.map(s => el('option', {value: s.id, text: s.label})));
   renderActions(null);
   await loadOverview(); loadJobs(); schedule();
 }
