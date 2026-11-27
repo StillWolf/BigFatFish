@@ -37,9 +37,10 @@ import { formatAlbumList, formatFileSize, formatGroupFiles, formatGroupFolders, 
 import { CheckinStore, isCheckinIntent, isCheckinBoardIntent } from './checkin.js'
 import { generateImage } from './imagegen.js'
 import { ActionGate } from './actions.js'
+import { approveAuthorizedFriend, authorizeFriend, confirmExistingFriend, friendOwnerAuthorized, isApprovedFriend } from './friend-approval.js'
 import { JsonStore, expiredFiles, moveToTrash, writeJsonAtomic } from './store.js'
 import { TraceRecorder, beginTrace } from './trace.js'
-import { InboxRecorder, countLines, createLineTailer, parseInjectionLine } from './inbox.js'
+import { InboxRecorder, countLines, createLineTailer, parseInjectionLine, readInbox } from './inbox.js'
 import { describeSendRoots, resolveSendPath, shouldForwardText } from './send.js'
 import { KeywordStore, parseKeywordCommand } from './keywords.js'
 import { PointsStore, formatLeaderboard } from './points.js'
@@ -1270,7 +1271,12 @@ export class QQBridge {
       verifyPending = this.config.verifyEnabled === true
         && this.joinGuard.list().some((entry) => entry.userId === message.userId)
     } catch { verifyPending = false }
-    return allowsChat(this.config, message, { verifyPending })
+    const approved = isApprovedFriend(join(this.config.cwd || process.cwd(), 'qq-friend-authorizations.json'), message.userId)
+    const users = Array.isArray(this.config.allowUsers) ? this.config.allowUsers : []
+    const config = approved && !users.includes(message.userId)
+      ? { ...this.config, allowUsers: [...users, message.userId] }
+      : this.config
+    return allowsChat(config, message, { verifyPending })
   }
 
   async #onQqMessage(message) {
@@ -2645,6 +2651,21 @@ export class QQBridge {
     const trace = this.#beginEventTrace('request', request)
     const mark = (stage, ok = true, reason = '', data = null, level = 'info') => trace?.mark(stage, { ok, reason, data, level })
     debugLog(`request ${request.requestType}/${request.subType} u${request.userId} g${request.groupId} flag=${String(request.flag).slice(0, 16)}`)
+    try {
+      const approved = await approveAuthorizedFriend({
+        file: join(this.config.cwd || process.cwd(), 'qq-friend-authorizations.json'),
+        request, server: this.server, gate: this.gate,
+      })
+      if (approved.handled) {
+        mark('request', approved.status === 'approved', `好友预授权：${approved.status}`)
+        debugLog(`friend preauthorization ${approved.status}`)
+        return
+      }
+    } catch (error) {
+      mark('request', false, '好友预授权处理失败', null, 'error')
+      debugLog(`friend preauthorization failed: ${error.message}`)
+      return
+    }
     if (!this.config.verifyEnabled) {
       mark('request', false, 'verifyEnabled=false，入群验证未开启（请求未入队）')
       return
@@ -3780,6 +3801,7 @@ export class QQBridge {
     if (this.config.faceEnabled) this.#registerFaceTools(agentCtx, route, key)
     if (this.config.agentMediaToolsEnabled !== false) this.#registerMediaTools(agentCtx, route, key)
     this.#registerQueryTools(agentCtx, route, key)
+    this.#registerFriendTools(agentCtx, route, key)
     this.#registerPokeTool(agentCtx, route, key)
     this.#registerDiaryTools(agentCtx, route, key)
   }
@@ -3847,6 +3869,43 @@ export class QQBridge {
     }
     push(text.slice(last))
     return segments.length > 0 ? segments : [{ type: 'text', data: { text } }]
+  }
+
+  #registerFriendTools(agentCtx, route, key) {
+    const bridge = this
+    const root = this.config.cwd || process.cwd()
+    const owners = join(root, 'qq-friend-owners.json')
+    if (!friendOwnerAuthorized(owners, route)) return
+    agentCtx.tools.register(defineTool({
+      name: 'qq_friend_authorize',
+      description: 'Only when this verified owner explicitly asks to add a particular QQ account: authorize one incoming friend request for that exact QQ number. This does not send a friend request; the other person must first send one. Report pending until the request is actually approved.',
+      parameters: { qq: {type: 'string', description: 'The exact QQ number explicitly authorized by the owner.'} },
+      output: { schema: {type: 'object', additionalProperties: true},
+        render: (_args, value) => [{type: 'text', text: JSON.stringify(value)}] },
+      async execute(args) {
+        if (bridge.stopped || bridge.#injectionSuppressed(key) || bridge.sessions.get(key)?.currentTurnInjected || !friendOwnerAuthorized(owners, route)) {
+          throw new Error('只能在已授权家人的真实私聊中使用')
+        }
+        const socket = bridge.server.currentSocket()
+        if (!socket) throw new Error('QQ 当前不在线，无法核查好友')
+        const friends = await bridge.server.getFriendList(socket)
+        const list = Array.isArray(friends) ? friends : friends?.friends
+        if (!Array.isArray(list)) throw new Error('无法确认当前好友列表')
+        const file = join(root, 'qq-friend-authorizations.json')
+        if (list.some(row => String(row?.user_id ?? row?.userId) === String(args.qq).trim())) return confirmExistingFriend(file, args.qq)
+        const result = authorizeFriend(file, args.qq)
+        if (result.status !== 'pending') return result
+        // Recover an incoming request that arrived shortly before the owner's
+        // authorization. The inbox excludes injected and replayed events.
+        const records = readInbox(join(root, 'qq-inbox.jsonl'), {kind: 'request', limit: 100})
+        const row = records.reverse().find(item => item.frame?.requestType === 'friend'
+          && String(item.frame?.userId) === result.userId && item.ts <= Date.now()
+          && item.ts >= Date.now() - 60 * 60 * 1000)
+        if (!row) return result
+        const accepted = await approveAuthorizedFriend({file, request: row.frame, server: bridge.server, gate: bridge.gate})
+        return {status: accepted.handled ? accepted.status : result.status, userId: result.userId}
+      },
+    }))
   }
 
   #registerDiaryTools(agentCtx, route, key) {

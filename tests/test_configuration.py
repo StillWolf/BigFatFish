@@ -152,6 +152,14 @@ class ConfigurationTests(unittest.TestCase):
              patch.object(runtime.socket, 'gethostbyname', side_effect=AssertionError('unexpected DNS lookup')):
             self.assertEqual(runtime.web_bind(), '127.0.0.1')
 
+    def test_friend_owners_are_created_once_and_preserved(self):
+        self.module.render_runtime(self.data)
+        path = self.root / 'data/qq-bridge/qq-friend-owners.json'
+        self.assertEqual(json.loads(path.read_text()), {'owners': [100000002]})
+        path.write_text(json.dumps({'owners': [100000099]}))
+        self.module.render_runtime(self.data)
+        self.assertEqual(json.loads(path.read_text()), {'owners': [100000099]})
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

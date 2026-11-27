@@ -189,6 +189,9 @@ def render_runtime(data):
                        'FRIENDS_SECTION': '\n'.join(friend_lines) or '其他人均按普通群友相处。'}.items():
         template = template.replace('{{' + key + '}}', value)
     update_private(workspace / 'AGENTS.md', template)
+    friend_owners = workspace / 'qq-friend-owners.json'
+    if not friend_owners.exists():
+        private_write(friend_owners, {'owners': [family[role] for role in ('gege', 'jiejie') if role in family]})
     bindings = app / 'wechat-bridge/bindings.json'
     if not bindings.exists():
         private_write(bindings, {'enabled': False, 'contacts': [], 'groups': [], 'roles': {}, 'targets': {}})

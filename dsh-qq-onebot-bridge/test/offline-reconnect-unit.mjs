@@ -30,6 +30,7 @@ class StubServer extends EventEmitter {
   constructor({ dryRun = false } = {}) {
     super()
     this.sent = []
+    this.friendApprovals = []
     this.socket = { readyState: 1, OPEN: 1, send() {}, close() {} }
     this.dryRun = dryRun
     this.dryRunCalls = []
@@ -62,6 +63,8 @@ class StubServer extends EventEmitter {
   takeDryRunCalls() { const calls = this.dryRunCalls.slice(); this.dryRunCalls = []; return calls }
   sendForwardMsg() { this.sent.push({ messageType: 'forward', targetId: 0, text: '[合并转发]' }); return Promise.resolve({ message_id: 'fwd1' }) }
   currentSocket() { return this.socket }
+  async getFriendList() { return [] }
+  async setFriendAddRequest(_socket, flag, approve) { this.friendApprovals.push({flag, approve}); return {} }
   async stop() {}
 }
 
@@ -119,6 +122,7 @@ const previousXhsRoot = process.env.FISH_XHS_ROOT
 const previousXhsEnabled = process.env.FISH_XHS_ENABLED
 const xhsRoot = join(dir, 'xiaohongshu')
 mkdirSync(xhsRoot)
+writeFileSync(join(dir, 'qq-friend-owners.json'), JSON.stringify({owners:[1001]}), {mode:0o600})
 writeFileSync(join(xhsRoot, 'runtime.env'), 'XHS_TOKEN=synthetic-test-token\n', { mode: 0o600 })
 process.env.FISH_XHS_ROOT = xhsRoot
 process.env.FISH_XHS_ENABLED = '1'
@@ -206,6 +210,29 @@ try {
     text: '到了水群时间，聊一聊。（现在北京时间 10-31 23:59）', proactive: true, dryRun: false })
   check('含时间的主动提示进入模拟模型', await waitFor(() => followups().some((text) => text.includes('到了水群时间'))))
   check('主动提示不会创建提醒或发送提醒回执', bridge.reminders.size === previousReminders && server.sent.length === 0)
+
+  check('群聊没有好友授权工具', !mock.tools.some((tool) => tool.name === 'qq_friend_authorize'))
+  server.emit('message', { bot: activeSocket, messageType: 'private', userId: 1001,
+    text: '模拟家人请求', atMe: false, ats: [], senderName: '模拟用户', messageId: 'fake-owner-1',
+    records: [], images: [], files: [], forwards: [], reply: null, raw: { message: [] } })
+  check('家人私聊注册好友授权工具', await waitFor(() => mock.tools.some((tool) => tool.name === 'qq_friend_authorize')))
+  const friendTool = mock.tools.find((tool) => tool.name === 'qq_friend_authorize')
+  const authorization = await friendTool.execute({qq:'123456789'})
+  check('等待对方发申请', authorization.status === 'pending' && server.friendApprovals.length === 0)
+  server.emit('request', {requestType:'friend', subType:'add', userId:123456789, groupId:0, flag:'fake-request'})
+  check('只处理指定好友申请', await waitFor(() => server.friendApprovals.length === 1))
+  server.emit('request', {requestType:'friend', subType:'add', userId:123456789, groupId:0, flag:'fake-request'})
+  await sleep(80)
+  check('好友申请不重复处理', server.friendApprovals.length === 1 && server.friendApprovals[0].approve === true)
+  server.emit('message', { bot: activeSocket, messageType:'group', groupId:2002, userId:123456789,
+    text:'模拟新好友群聊', atMe:true, ats:[999], senderName:'新好友', messageId:'fake-friend-1',
+    records:[], images:[], files:[], forwards:[], reply:null, raw:{message:[]} })
+  check('新好友能在允许的群聊天', await waitFor(() => followups().some(text => text.includes('模拟新好友群聊'))))
+  server.emit('message', { bot: activeSocket, messageType:'group', groupId:9999, userId:123456789,
+    text:'模拟未允许群', atMe:true, ats:[999], senderName:'新好友', messageId:'fake-friend-2',
+    records:[], images:[], files:[], forwards:[], reply:null, raw:{message:[]} })
+  await sleep(80)
+  check('好友授权不放开未允许的群', !followups().some(text => text.includes('模拟未允许群')))
 
   server.socket = null
   server.emit('bot-disconnect', activeSocket)
