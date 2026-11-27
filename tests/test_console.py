@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,18 @@ console_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(console_mod)
 
 TOKEN = 'synthetic-console-token-0123456789'
+
+
+class PageScriptTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'node not installed')
+    def test_page_script_parses(self):
+        html = (SOURCE / 'console/index.html').read_text()
+        script = html[html.index('<script>') + 8:html.rindex('</script>')]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'page.js'
+            path.write_text(script)
+            result = subprocess.run(['node', '--check', str(path)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class FakeDocker:

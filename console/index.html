@@ -346,8 +346,8 @@ async function loadLogs() {
     const r = await api(`/api/logs?source=${encodeURIComponent(src)}&lines=${encodeURIComponent($('#logLines').value)}`);
     const view = $('#logView'), atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
     const q = $('#logFilter').value.trim().toLowerCase(), only = $('#logOnlyMatch').checked;
-    if (!r.available) view.replaceChildren(r.error || '这个日志暂不存在（组件可能未启用或尚未启动）。');
     $('#logFile').textContent = r.file ? '当前文件：' + r.file : '';
+    if (!r.available) view.replaceChildren(r.error || '这个日志暂不存在（组件可能未启用或尚未启动）。');
     else {
       const rows = r.lines.filter(l => !only || !q || l.toLowerCase().includes(q));
       view.replaceChildren(...rows.map(line => {
