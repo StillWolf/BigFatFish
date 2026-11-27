@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BigFatFish 控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='14' cy='16' rx='10' ry='7' fill='%233b9ede'/%3E%3Cpath d='M23 16l7-6v12z' fill='%233b9ede'/%3E%3Ccircle cx='9' cy='14' r='1.6' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f7f9;--panel:#fff;--line:#dfe6eb;--text:#1c2a33;--muted:#62737f;--accent:#1f7fc4;--accent-soft:#e3f0fa;
+  --ok:#1d8a55;--ok-soft:#e1f4ea;--warn:#a86400;--warn-soft:#fdf0dc;--bad:#c0392b;--bad-soft:#fbe5e2;--off:#7c8a94;--off-soft:#eef1f3;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f161b;--panel:#172129;--line:#26343e;--text:#dde6ec;--muted:#8a9ba6;--accent:#5bb0ee;--accent-soft:#183044;
+  --ok:#4cc38a;--ok-soft:#14322a;--warn:#e0a54a;--warn-soft:#3a2c14;--bad:#f0786b;--bad-soft:#3e1d1a;--off:#8a9ba6;--off-soft:#1f2a32;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar{max-width:1240px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:16px}
+.brand svg{width:26px;height:26px}
+nav{display:flex;gap:4px;margin-left:8px}
+nav button{border:0;background:none;color:var(--muted);padding:6px 12px;border-radius:6px;font:inherit;cursor:pointer}
+nav button[aria-selected=true]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.spacer{flex:1}
+.meta{color:var(--muted);font-size:12px;display:flex;gap:12px;align-items:center}
+main{max-width:1240px;margin:0 auto;padding:20px}
+section[hidden]{display:none}
+h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:none;margin:24px 0 10px;letter-spacing:.02em}
+h2:first-child{margin-top:0}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h3{margin:0 0 6px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card .big{font-size:18px;font-weight:650;margin:2px 0 6px}
+.card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px}
+.card dt{color:var(--muted)}.card dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--off);flex:none}
+.ok .dot{background:var(--ok)}.warn .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--off-soft);color:var(--off)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.warn{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.two{display:grid;gap:12px;grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+@media (max-width:900px){.two{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+.empty{color:var(--muted);font-size:13px;padding:6px 0}
+.events{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto;font-size:13px}
+.events li{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.events time{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.links a{color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:13px;background:var(--panel)}
+.links a:hover{border-color:var(--accent)}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+button.btn{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:7px;padding:7px 12px;cursor:pointer;text-align:left}
+button.btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+button.btn:disabled{opacity:.5;cursor:not-allowed}
+button.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.btn.danger:hover:not(:disabled){border-color:var(--bad);color:var(--bad)}
+.actions{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.actions button small{display:block;color:var(--muted);font-family:var(--mono);font-size:11px;margin-top:2px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+select,input[type=text],input[type=password],input[type=number]{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+pre.term{margin:0;background:#0b1217;color:#cfdbe3;font:12px/1.55 var(--mono);padding:14px;border-radius:10px;overflow:auto;white-space:pre-wrap;word-break:break-all;min-height:200px;max-height:62vh}
+pre.term mark{background:#5a4a12;color:#ffe9a8}
+.err-line{color:#ff9b8f}.warn-line{color:#f1c77b}
+.joblist{font-size:13px}
+.joblist tr{cursor:pointer}.joblist tr.sel td{background:var(--accent-soft)}
+.note{color:var(--muted);font-size:12px;margin-top:8px}
+.login[hidden]{display:none}
+.login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:10}
+.login form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:28px;width:min(400px,92vw);display:grid;gap:12px}
+.login h1{margin:0;font-size:18px}
+.login p{margin:0;color:var(--muted);font-size:13px}
+.login .error{color:var(--bad)}
+.banner{background:var(--bad-soft);color:var(--bad);border-radius:8px;padding:8px 12px;margin-bottom:14px;font-size:13px}
+.banner.warn{background:var(--warn-soft);color:var(--warn)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:22px;max-width:420px}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 0 0}
+</style>
+</head>
+<body>
+<div class="login" id="login" hidden>
+  <form id="loginForm">
+    <h1>BigFatFish 控制台</h1>
+    <p>输入访问口令。口令在部署机器的 <code>data/console/token</code>，或运行 <code>bash fishctl console --show-token</code>。</p>
+    <input type="password" id="tokenInput" autocomplete="current-password" placeholder="访问口令" required>
+    <label style="font-size:13px;color:var(--muted)"><input type="checkbox" id="remember"> 在此浏览器记住</label>
+    <p class="error" id="loginError"></p>
+    <button class="btn primary" type="submit">进入</button>
+  </form>
+</div>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="14" cy="16" rx="10" ry="7" fill="#3b9ede"/><path d="M23 16l7-6v12z" fill="#3b9ede"/><circle cx="9" cy="14" r="1.6" fill="#fff"/></svg>
+      <span id="botName">BigFatFish</span>
+      <span class="pill" id="overall">读取中</span>
+    </div>
+    <nav role="tablist">
+      <button role="tab" data-tab="overview" aria-selected="true">概览</button>
+      <button role="tab" data-tab="logs" aria-selected="false">日志</button>
+      <button role="tab" data-tab="control" aria-selected="false">控制</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="meta">
+      <span id="updated">—</span>
+      <label><input type="checkbox" id="autoRefresh" checked> 自动刷新</label>
+      <button class="btn" id="refreshBtn" type="button">刷新</button>
+      <button class="btn" id="logoutBtn" type="button">退出</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="tab-overview">
+    <div id="banners"></div>
+    <h2>她现在的状态</h2>
+    <div class="grid" id="cards"></div>
+
+    <div class="two" style="margin-top:12px">
+      <div>
+        <h2>容器</h2>
+        <div class="card"><table><thead><tr><th>服务</th><th>状态</th><th>健康</th><th>运行时长</th></tr></thead><tbody id="containers"></tbody></table></div>
+        <h2>容器内进程</h2>
+        <div class="card"><table><thead><tr><th>组件</th><th>状态</th><th class="num">退出码</th></tr></thead><tbody id="services"></tbody></table>
+          <div class="note" id="supervisorNote"></div></div>
+        <h2>浏览摘要 Token 用量（近 7 天）</h2>
+        <div class="card"><table><thead><tr><th>来源</th><th class="num">调用</th><th class="num">输入</th><th class="num">输出</th><th class="num">合计</th></tr></thead><tbody id="usage"></tbody></table>
+          <div class="note">仅统计 B站/小红书浏览摘要中带 usage 的请求，不代表全部模型用量。</div></div>
+      </div>
+      <div>
+        <h2>状态变化</h2>
+        <div class="card"><ul class="events" id="events"></ul></div>
+        <h2>配置概要</h2>
+        <div class="card" id="config"></div>
+        <h2>管理入口</h2>
+        <div class="card"><div class="links" id="links"></div>
+          <div class="note">链接指向部署机的回环地址；远程访问需 SSH 转发对应端口。</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-logs" hidden>
+    <div class="toolbar">
+      <select id="logSource" aria-label="日志来源"></select>
+      <label>行数 <input type="number" id="logLines" value="200" min="10" max="1000" step="50" style="width:90px"></label>
+      <input type="text" id="logFilter" placeholder="筛选（高亮匹配）" style="min-width:200px">
+      <label><input type="checkbox" id="logOnlyMatch"> 只看匹配</label>
+      <label><input type="checkbox" id="logFollow" checked> 跟随（5 秒）</label>
+      <button class="btn" id="logLoad" type="button">读取</button>
+    </div>
+    <pre class="term" id="logView">选择日志来源后读取。</pre>
+    <div class="note">已屏蔽本机 .env 中的口令与常见凭据格式。组件日志来自 data/app/logs，容器日志来自 docker compose logs。</div>
+  </section>
+
+  <section id="tab-control" hidden>
+    <div id="busyBanner"></div>
+    <div id="actionGroups"></div>
+    <div class="two" style="margin-top:16px">
+      <div>
+        <h2>输出 <span id="jobTitle" style="font-weight:400"></span></h2>
+        <pre class="term" id="jobView">点击上方命令执行；输出会显示在这里。</pre>
+      </div>
+      <div>
+        <h2>最近任务</h2>
+        <div class="card"><table class="joblist"><thead><tr><th>命令</th><th>状态</th><th>开始</th></tr></thead><tbody id="jobs"></tbody></table></div>
+        <div class="note">只提供白名单内的 fishctl 命令；不会发送聊天、登录或发布第三方内容。控制类命令同一时间只运行一个。</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <p id="confirmText"></p>
+  <menu><button class="btn" value="cancel" id="confirmNo">取消</button><button class="btn primary" value="ok" id="confirmYes">执行</button></menu>
+</dialog>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null) n.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined) n.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return n;
+};
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12: false}) : '—';
+const fmtAgo = s => s === null || s === undefined ? '—' : s < 60 ? s + ' 秒前' : s < 3600 ? Math.round(s / 60) + ' 分钟前' : Math.round(s / 3600) + ' 小时前';
+const fmtNum = n => (n ?? 0).toLocaleString('zh-CN');
+
+// ---------- auth ----------
+const KEY = 'fishConsoleToken';
+let token = sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || '';
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('token')) { token = hash.get('token'); sessionStorage.setItem(KEY, token); history.replaceState(null, '', location.pathname); }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {...opts, cache: 'no-store', headers: {Authorization: 'Bearer ' + token, ...(opts.headers || {})}});
+  if (r.status === 401) { showLogin('口令无效或已更换'); throw new Error('unauthorized'); }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body.error || ('HTTP ' + r.status)), {status: r.status});
+  return body;
+}
+function showLogin(msg = '') { $('#login').hidden = false; $('#loginError').textContent = msg; $('#tokenInput').focus(); }
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); token = $('#tokenInput').value.trim();
+  sessionStorage.setItem(KEY, token);
+  if ($('#remember').checked) localStorage.setItem(KEY, token); else localStorage.removeItem(KEY);
+  try { await boot(); $('#login').hidden = true; } catch (_) {}
+});
+$('#logoutBtn').addEventListener('click', () => { sessionStorage.removeItem(KEY); localStorage.removeItem(KEY); token = ''; showLogin(); });
+
+// ---------- tabs ----------
+let tab = 'overview';
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('main > section').forEach(s => s.hidden = s.id !== 'tab-' + tab);
+  if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs();
+}));
+
+// ---------- overview ----------
+const QQ = {online: ['在线', 'ok'], offline: ['掉线，可能需要重新登录', 'bad'], down: ['未运行', 'bad'], stale: ['状态过期', 'warn'], unknown: ['未确认', 'warn']};
+function card(title, level, big, rows = []) {
+  return el('div', {class: 'card ' + level},
+    el('h3', {}, el('span', {class: 'dot'}), title),
+    el('div', {class: 'big', text: big}),
+    rows.length ? el('dl', {}, rows.map(([k, v]) => [el('dt', {text: k}), el('dd', {text: v ?? '—'})])) : null);
+}
+const yes = v => v === true ? '是' : v === false ? '否' : '未确认';
+
+function renderCards(s, monitorReachable) {
+  const q = s.qq || {}, a = s.activities || {}, d = s.diary || {}, b = s.bilibili || {}, x = s.xiaohongshu || {}, t = s.tts || {};
+  const [qText, qLevel] = QQ[q.state] || ['未确认', 'warn'];
+  const cards = [
+    card('QQ', qLevel, qText, [['快照', fmtAgo(q.snapshotAgeSeconds)], ['待发会话', q.outboxChats ?? '—'], ['正在做活动', yes(q.activityRunning)]]),
+    card('作息与主动聊天', a.running ? (a.uncertain ? 'warn' : 'ok') : 'bad', a.running ? '运行中' : '未运行',
+      [['待重试', a.retryPending ?? 0], ['结果待核查', a.uncertain ?? 0]]),
+    card('日记服务', d.running ? 'ok' : 'bad', d.running ? '运行中' : '未运行', [['心跳', fmtAgo(d.heartbeatAgeSeconds)]]),
+  ];
+  if (b.enabled) cards.push(card('B站', b.browserReady ? (b.loggedIn === false ? 'warn' : 'ok') : 'bad', b.browserReady ? '浏览器就绪' : '浏览器不可用',
+    [['登录', b.loggedIn === true ? '已登录' : b.loggedIn === false ? '未登录' : '未确认'],
+     ['私信轮询', b.socialEnabled ? (b.socialMonitorHealthy === true ? '正常' : b.socialMonitorHealthy === false ? '异常' : '未确认') : '未启用'],
+     ['心跳', fmtAgo(b.heartbeatAgeSeconds)]]));
+  else cards.push(card('B站', 'off', '未启用'));
+  if (x.enabled) cards.push(card('小红书', x.browserReady ? 'ok' : 'bad', x.browserReady ? '浏览器就绪' : '浏览器不可用',
+    [['游客浏览', yes(x.guestAccess)], ['需要登录', yes(x.loginRequired)], ['受限', yes(x.restricted)]]));
+  else cards.push(card('小红书', 'off', '未启用'));
+  cards.push(card('语音', t.ready ? 'ok' : 'off', t.ready ? '就绪' : '未启用或不可用'));
+  cards.push(card('状态监控', !monitorReachable ? 'bad' : s.monitor?.state === 'stale' ? 'warn' : 'ok',
+    !monitorReachable ? '无法连接' : s.monitor?.state === 'stale' ? '数据过期' : '正常',
+    [['上次检查', fmtTime(s.updatedAt)], ['自动重启', s.monitor?.autoRestart ? '开' : '交给容器']]));
+  $('#cards').replaceChildren(...cards);
+
+  const bad = cards.filter(c => c.classList.contains('bad')).length, warn = cards.filter(c => c.classList.contains('warn')).length;
+  const o = $('#overall');
+  o.className = 'pill ' + (bad ? 'bad' : warn ? 'warn' : 'ok');
+  o.textContent = bad ? bad + ' 项异常' : warn ? warn + ' 项需留意' : '一切正常';
+}
+
+function renderOverview(v) {
+  const s = v.monitor.status || {};
+  const banners = [];
+  if (!v.monitor.reachable) banners.push(el('div', {class: 'banner', text: '无法连接容器内的状态监控（' + (v.links.find(l => l.label === '运行状态页')?.port) + ' 端口），以下为最近一次落盘的状态。'}));
+  if (!v.containers.available) banners.push(el('div', {class: 'banner warn', text: 'Docker 不可用或当前用户无权访问，容器状态与控制命令可能失败。'}));
+  $('#banners').replaceChildren(...banners);
+  if (v.config.botName) $('#botName').textContent = v.config.botName;
+  renderCards(s, v.monitor.reachable);
+
+  $('#containers').replaceChildren(...(v.containers.items.length ? v.containers.items.map(c => {
+    const lvl = c.State === 'running' ? (c.Health && c.Health !== 'healthy' ? 'warn' : 'ok') : 'bad';
+    return el('tr', {}, el('td', {text: c.Service || c.Name}), el('td', {}, el('span', {class: 'pill ' + lvl, text: c.State || '—'})),
+      el('td', {text: c.Health || '—'}), el('td', {text: c.Status || c.RunningFor || ''}));
+  }) : [el('tr', {}, el('td', {colspan: 4, class: 'empty', text: '没有读取到容器'}))]));
+
+  const svc = Object.entries(v.supervisor.services || {});
+  $('#services').replaceChildren(...(svc.length ? svc.map(([name, r]) => el('tr', {}, el('td', {text: name}),
+    el('td', {}, el('span', {class: 'pill ' + (r.running ? 'ok' : name === 'speech-model' && r.exitCode === 0 ? 'ok' : 'bad'),
+      text: r.running ? '运行中' : name === 'speech-model' && r.exitCode === 0 ? '已完成' : '已退出'})),
+    el('td', {class: 'num', text: r.exitCode ?? ''}))) : [el('tr', {}, el('td', {colspan: 3, class: 'empty', text: '尚无进程记录'}))]));
+  $('#supervisorNote').textContent = v.supervisor.updatedAt ? '进程表更新于 ' + fmtTime(v.supervisor.updatedAt) + (v.now - v.supervisor.updatedAt > 30 ? '（已过期，容器可能未运行）' : '') : '';
+
+  const usage = Object.entries(s.usage?.sources || {});
+  $('#usage').replaceChildren(...(usage.length ? usage.map(([k, u]) => el('tr', {}, el('td', {text: k === 'bilibili' ? 'B站' : k === 'xiaohongshu' ? '小红书' : k}),
+    el('td', {class: 'num', text: fmtNum(u.calls)}), el('td', {class: 'num', text: fmtNum(u.prompt_tokens)}),
+    el('td', {class: 'num', text: fmtNum(u.completion_tokens)}), el('td', {class: 'num', text: fmtNum(u.total_tokens)}))) :
+    [el('tr', {}, el('td', {colspan: 5, class: 'empty', text: '近 7 天没有记录'}))]));
+
+  const names = {qq: 'QQ', activities: '作息', diary: '日记', bilibili: 'B站', xiaohongshu: '小红书', tts: '语音', monitor: '监控'};
+  const states = {online: '上线', offline: '掉线', down: '停止', stale: '过期', unknown: '未确认', running: '运行', ready: '就绪', disabled: '停用',
+    restart_requested: '请求重启', restart_failed: '重启失败', check_failed: '检查失败'};
+  const lvl = st => ['online', 'running', 'ready'].includes(st) ? 'ok' : ['stale', 'unknown', 'restart_requested', 'disabled'].includes(st) ? 'warn' : 'bad';
+  $('#events').replaceChildren(...(v.events.length ? v.events.map(e => el('li', {}, el('time', {text: fmtTime(e.at)}),
+    el('span', {text: names[e.component] || e.component}), el('span', {class: 'pill ' + lvl(e.state), text: states[e.state] || e.state}))) :
+    [el('li', {class: 'empty', text: '暂无状态变化记录'})]));
+
+  const c = v.config;
+  if (!c.available) $('#config').replaceChildren(el('div', {class: 'empty', text: '未找到 data/fish.config.json，请先运行 bash install.sh'}));
+  else {
+    const featNames = {activities: '作息', diary: '日记', bilibili: 'B站', xiaohongshu: '小红书', tts: '语音', wechat: '微信'};
+    $('#config').replaceChildren(
+      el('dl', {style: 'display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0 0 10px;font-size:13px'},
+        el('dt', {text: '模型'}), el('dd', {style: 'margin:0', text: c.model || '—'}),
+        el('dt', {text: '家人'}), el('dd', {style: 'margin:0', text: Object.entries(c.qq.family).filter(([, v]) => v).map(([k]) => k === 'gege' ? '哥哥' : k === 'jiejie' ? '姐姐' : k).join('、') || '未配置'}),
+        el('dt', {text: '白名单'}), el('dd', {style: 'margin:0', text: `群 ${c.qq.allowGroups} 个 · 群友 ${c.qq.allowUsers + c.qq.friends} 人`}),
+        el('dt', {text: '主动水群'}), el('dd', {style: 'margin:0', text: c.qq.proactiveGroupSet ? '已设置' : '关闭'}),
+        el('dt', {text: '语音'}), el('dd', {style: 'margin:0', text: (c.speech.voice || '—') + (c.speech.autoReply ? ' · 自动配音' : '')})),
+      el('div', {class: 'tags'}, Object.entries(c.features).map(([k, on]) => el('span', {class: 'pill ' + (on ? 'ok' : ''), text: (featNames[k] || k) + (on ? ' 开' : ' 关')}))));
+  }
+  $('#links').replaceChildren(...v.links.map(l => el('a', {href: `http://127.0.0.1:${l.port}${l.path}`, target: '_blank', rel: 'noopener noreferrer', text: `${l.label} :${l.port}`})));
+  $('#updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12: false});
+}
+
+async function loadOverview() {
+  try { renderOverview(await api('/api/overview')); }
+  catch (e) { if (e.message !== 'unauthorized') { $('#overall').className = 'pill bad'; $('#overall').textContent = '控制台连接失败'; } }
+}
+
+// ---------- logs ----------
+let logTimer = null;
+async function loadLogs() {
+  clearTimeout(logTimer);
+  const src = $('#logSource').value; if (!src) return;
+  try {
+    const r = await api(`/api/logs?source=${encodeURIComponent(src)}&lines=${encodeURIComponent($('#logLines').value)}`);
+    const view = $('#logView'), atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    const q = $('#logFilter').value.trim().toLowerCase(), only = $('#logOnlyMatch').checked;
+    if (!r.available) view.replaceChildren(r.error || '这个日志暂不存在（组件可能未启用或尚未启动）。');
+    else {
+      const rows = r.lines.filter(l => !only || !q || l.toLowerCase().includes(q));
+      view.replaceChildren(...rows.map(line => {
+        const cls = /error|exception|traceback|失败|错误/i.test(line) ? 'err-line' : /warn|警告|重试/i.test(line) ? 'warn-line' : '';
+        const span = el('span', {class: cls});
+        const i = q ? line.toLowerCase().indexOf(q) : -1;
+        if (i >= 0) span.append(line.slice(0, i), el('mark', {text: line.slice(i, i + q.length)}), line.slice(i + q.length));
+        else span.append(line);
+        span.append('\n'); return span;
+      }));
+      if (!rows.length) view.replaceChildren('（没有内容）');
+    }
+    if (atBottom || !view.dataset.loaded) view.scrollTop = view.scrollHeight;
+    view.dataset.loaded = '1';
+  } catch (e) { if (e.message !== 'unauthorized') $('#logView').textContent = '读取失败：' + e.message; }
+  if (tab === 'logs' && $('#logFollow').checked) logTimer = setTimeout(loadLogs, 5000);
+}
+$('#logLoad').addEventListener('click', () => { delete $('#logView').dataset.loaded; loadLogs(); });
+$('#logSource').addEventListener('change', () => { delete $('#logView').dataset.loaded; loadLogs(); });
+$('#logFilter').addEventListener('input', () => loadLogs());
+$('#logOnlyMatch').addEventListener('change', () => loadLogs());
+$('#logFollow').addEventListener('change', () => loadLogs());
+
+// ---------- control ----------
+let selectedJob = null, jobTimer = null, actions = [];
+function confirmAction(text) {
+  return new Promise(resolve => {
+    const d = $('#confirm'); $('#confirmText').textContent = text;
+    $('#confirmYes').onclick = () => { d.close(); resolve(true); };
+    $('#confirmNo').onclick = () => { d.close(); resolve(false); };
+    d.oncancel = () => resolve(false); d.showModal();
+  });
+}
+function renderActions(busy) {
+  const groups = {};
+  for (const a of actions) (groups[a.group] ||= []).push(a);
+  $('#actionGroups').replaceChildren(...Object.entries(groups).map(([g, list]) => [el('h2', {text: g}),
+    el('div', {class: 'actions'}, list.map(a => el('button', {class: 'btn' + (a.id === 'down' ? ' danger' : ''), type: 'button',
+      disabled: a.mutating && busy ? '' : null, onclick: () => runAction(a)}, a.label, el('small', {text: a.command}))))]).flat());
+  $('#busyBanner').replaceChildren(...(busy ? [el('div', {class: 'banner warn', text: '正在执行：' + busy + '，完成前不能启动其他控制命令。'})] : []));
+}
+async function runAction(a) {
+  if (a.confirm && !await confirmAction(a.confirm)) return;
+  try { const job = await api('/api/actions/' + a.id, {method: 'POST'}); selectedJob = job.id; await loadJobs(); }
+  catch (e) { if (e.message !== 'unauthorized') { $('#jobTitle').textContent = ''; $('#jobView').textContent = '无法执行：' + e.message; } }
+}
+const JOB = {running: ['执行中', 'warn'], done: ['完成', 'ok'], failed: ['失败', 'bad'], timeout: ['超时', 'bad']};
+async function loadJobs() {
+  clearTimeout(jobTimer);
+  try {
+    const {jobs} = await api('/api/jobs');
+    const busy = jobs.find(j => j.mutating && j.state === 'running');
+    renderActions(busy?.label);
+    if (!selectedJob && jobs.length) selectedJob = jobs[0].id;
+    $('#jobs').replaceChildren(...(jobs.length ? jobs.map(j => el('tr', {class: j.id === selectedJob ? 'sel' : '', onclick: () => { selectedJob = j.id; loadJobs(); }},
+      el('td', {text: j.label}), el('td', {}, el('span', {class: 'pill ' + JOB[j.state][1], text: JOB[j.state][0]})),
+      el('td', {text: new Date(j.startedAt * 1000).toLocaleTimeString('zh-CN', {hour12: false})}))) :
+      [el('tr', {}, el('td', {colspan: 3, class: 'empty', text: '还没有执行过命令'}))]));
+    if (selectedJob) {
+      const j = await api('/api/jobs/' + selectedJob).catch(() => null);
+      if (j) {
+        const view = $('#jobView'), atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+        $('#jobTitle').textContent = '· ' + j.command + ' · ' + JOB[j.state][0] + (j.exitCode !== null ? '（退出码 ' + j.exitCode + '）' : '');
+        view.textContent = j.output || (j.state === 'running' ? '等待输出…' : '（无输出）');
+        if (atBottom) view.scrollTop = view.scrollHeight;
+      }
+    }
+    if (tab === 'control' || jobs.some(j => j.state === 'running')) jobTimer = setTimeout(loadJobs, jobs.some(j => j.state === 'running') ? 1500 : 10000);
+  } catch (e) { /* surfaced by api() */ }
+}
+
+// ---------- boot ----------
+let overviewTimer = null;
+function schedule() { clearInterval(overviewTimer); if ($('#autoRefresh').checked) overviewTimer = setInterval(() => { if (!document.hidden) loadOverview(); }, 15000); }
+$('#autoRefresh').addEventListener('change', schedule);
+$('#refreshBtn').addEventListener('click', () => { loadOverview(); if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs(); });
+
+async function boot() {
+  const meta = await api('/api/actions');
+  actions = meta.actions;
+  const label = {dsh: '主模型 / QQ 桥 (dsh)', activities: '作息 (activities)', diary: '日记 (diary)', tts: '语音 (tts)', bilibili: 'B站 (bilibili)',
+    xiaohongshu: '小红书 (xiaohongshu)', 'speech-model': '语音模型下载', monitor: '状态监控', 'container:fish': '容器 · fish', 'container:napcat': '容器 · napcat', 'container:wechat': '容器 · wechat'};
+  $('#logSource').replaceChildren(...meta.logs.map(s => el('option', {value: s, text: label[s] || s})));
+  renderActions(null);
+  await loadOverview(); loadJobs(); schedule();
+}
+if (!token) showLogin(); else boot().catch(() => {});
+</script>
+</body>
+</html>

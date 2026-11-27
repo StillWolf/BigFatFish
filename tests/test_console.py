@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Offline checks for the host console: auth, host pinning, redaction and the command whitelist."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+SOURCE = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('fish_console_test', SOURCE / 'scripts/fish-console.py')
+console_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(console_mod)
+
+TOKEN = 'synthetic-console-token-0123456789'
+
+
+class FakeDocker:
+    def containers(self):
+        return {'available': True, 'items': [{'Service': 'fish', 'State': 'running', 'Health': 'healthy'}]}
+
+    def compose(self):
+        return None
+
+
+class ConsoleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='fish-console-check-')
+        root = Path(self.tmp.name)
+        self.saved = {k: getattr(console_mod, k) for k in ('PROJECT', 'APP_DATA', 'TOKEN_PATH')}
+        console_mod.PROJECT, console_mod.APP_DATA = root, root / 'data/app'
+        console_mod.TOKEN_PATH = root / 'data/console/token'
+        (root / '.env').write_text('DEEPSEEK_API_KEY=sk-syntheticsecretvalue123\nFISH_STATUS_PORT=1\n')
+        logs = root / 'data/app/logs'; logs.mkdir(parents=True)
+        (logs / 'dsh.log').write_text('start\nusing key sk-syntheticsecretvalue123 now\nready\n')
+        health = root / 'data/app/health'; health.mkdir(parents=True)
+        (health / 'events.jsonl').write_text(json.dumps({'at': 1, 'component': 'qq', 'state': 'online', 'extra': 'x'}) + '\n')
+        (health / 'status.json').write_text(json.dumps({'updatedAt': 1, 'qq': {'state': 'online'}}))
+        (root / 'data/fish.config.json').write_text(json.dumps({'bot': {'name': '小肥鱼'}, 'qq': {'account': '100000001',
+            'family': {'gege': '100000002', 'jiejie': ''}, 'allowGroups': ['100000003']}, 'features': {'diary': True}}))
+        fake = root / 'fake-fishctl'
+        fake.write_text('#!/bin/sh\necho "ran $*"\necho "token sk-syntheticsecretvalue123"\n')
+        fake.chmod(0o700)
+        self.console = console_mod.Console(token=TOKEN, bind='127.0.0.1', port=0, fishctl=['sh', str(fake)], docker=FakeDocker())
+        self.server = console_mod.ThreadingHTTPServer(('127.0.0.1', 0), console_mod.make_handler(self.console))
+        self.port = self.server.server_address[1]
+        self.console.allowed_hosts = {f'127.0.0.1:{self.port}'}
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True); self.thread.start()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def tearDown(self):
+        self.server.shutdown(); self.server.server_close(); self.thread.join(5)
+        for k, v in self.saved.items(): setattr(console_mod, k, v)
+        self.tmp.cleanup()
+
+    def call(self, path, method='GET', token=TOKEN, host=None):
+        headers = {'Authorization': 'Bearer ' + token} if token else {}
+        if host: headers['Host'] = host
+        req = urllib.request.Request(f'http://127.0.0.1:{self.port}{path}', method=method, headers=headers,
+                                     data=b'' if method == 'POST' else None)
+        try:
+            with self.opener.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b'{}')
+        except urllib.error.HTTPError as e:
+            body = e.read(); e.close()
+            return e.code, json.loads(body or b'{}')
+
+    def test_api_requires_token_and_pinned_host(self):
+        self.assertEqual(self.call('/api/overview', token='')[0], 401)
+        self.assertEqual(self.call('/api/overview', token='wrong-token-value')[0], 401)
+        self.assertEqual(self.call('/api/overview', host='evil.example:80')[0], 421)
+        self.assertEqual(self.call('/api/overview')[0], 200)
+
+    def test_overview_has_no_account_numbers(self):
+        code, body = self.call('/api/overview')
+        self.assertEqual(code, 200)
+        self.assertFalse(body['monitor']['reachable'])
+        self.assertEqual(body['monitor']['status']['qq']['state'], 'online')
+        self.assertEqual(body['events'], [{'at': 1, 'component': 'qq', 'state': 'online'}])
+        self.assertEqual(body['config']['qq']['allowGroups'], 1)
+        self.assertNotIn('10000000', json.dumps(body))
+
+    def test_logs_are_redacted_and_sources_whitelisted(self):
+        code, body = self.call('/api/logs?source=dsh&lines=50')
+        self.assertEqual(code, 200)
+        self.assertNotIn('syntheticsecret', json.dumps(body))
+        self.assertIn('ready', body['lines'])
+        self.assertEqual(self.call('/api/logs?source=../../.env')[0], 400)
+
+    def test_only_whitelisted_commands_run(self):
+        self.assertEqual(self.call('/api/actions/rm', 'POST')[0], 404)
+        self.assertEqual(self.call('/api/actions/status', 'GET')[0], 404)
+        code, job = self.call('/api/actions/status', 'POST')
+        self.assertEqual(code, 202)
+        for _ in range(100):
+            _, job = self.call('/api/jobs/' + job['id'])
+            if job['state'] != 'running': break
+            time.sleep(.05)
+        self.assertEqual(job['state'], 'done')
+        self.assertIn('ran status', job['output'])
+        self.assertNotIn('syntheticsecret', job['output'])
+
+    def test_mutating_commands_are_serialized(self):
+        slow = Path(self.tmp.name) / 'slow'
+        slow.write_text('#!/bin/sh\nsleep 1\n'); slow.chmod(0o700)
+        self.console.jobs.fishctl = ['sh', str(slow)]
+        self.assertEqual(self.call('/api/actions/restart-fish', 'POST')[0], 202)
+        self.assertEqual(self.call('/api/actions/restart-napcat', 'POST')[0], 409)
+        self.assertEqual(self.call('/api/actions/status', 'POST')[0], 202)
+
+    def test_compose_ps_formats(self):
+        self.assertEqual(console_mod.parse_compose_ps('[{"Service":"fish","State":"running"}]')[0]['Service'], 'fish')
+        rows = console_mod.parse_compose_ps('{"Service":"fish"}\n{"Service":"napcat"}\n')
+        self.assertEqual([r['Service'] for r in rows], ['fish', 'napcat'])
+
+    def test_token_file_is_private(self):
+        os.environ.pop('FISH_CONSOLE_TOKEN', None)
+        token, created = console_mod.load_token()
+        self.assertTrue(created); self.assertGreaterEqual(len(token), 16)
+        self.assertEqual(console_mod.TOKEN_PATH.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(console_mod.load_token(), (token, False))
+
+
+if __name__ == '__main__':
+    unittest.main()

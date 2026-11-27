@@ -15,7 +15,7 @@ args = parser.parse_args()
 version = json.loads((PROJECT / 'package.json').read_text())['version']
 roots = ['README.md', 'LICENSE', 'NOTICE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'AGENTS.md', '.github',
          '.gitignore', '.dockerignore', '.env.example', 'install.sh', 'fishctl', 'compose.yaml',
-         'package.json', 'package-lock.json', 'config', 'deploy', 'scripts', 'docs', 'tests',
+         'package.json', 'package-lock.json', 'config', 'console', 'deploy', 'scripts', 'docs', 'tests',
          'dsh-qq-onebot-bridge', 'dsh-wechat-ai-bridge', 'vendor/wechat-ai']
 ignored = {'.git', 'node_modules', '__pycache__', '.venv', 'venv', '.pytest_cache', '.mypy_cache'}
 files = []

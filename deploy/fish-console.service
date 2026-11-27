@@ -1,0 +1,20 @@
+# 示例：以 systemd 用户服务常驻运行 BigFatFish 控制台。
+# 1. 把下面两处 /path/to/bigfatfish 改为实际源码目录；
+# 2. cp deploy/fish-console.service ~/.config/systemd/user/
+# 3. systemctl --user daemon-reload && systemctl --user enable --now fish-console
+# 4. （可选）loginctl enable-linger "$USER"，让服务在未登录时也运行。
+# 运行用户需能执行 docker（或配置了免密 sudo docker）。默认只监听 127.0.0.1。
+[Unit]
+Description=BigFatFish console
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/bigfatfish
+ExecStart=/usr/bin/env bash /path/to/bigfatfish/fishctl console
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -5,12 +5,14 @@ cd "$project_root"
 fish_action="${1:-status}"
 shift || true
 if [[ "$fish_action" = --help || "$fish_action" = -h || "$fish_action" = help ]]; then
-  echo '用法：bash fishctl up|down|restart|status|logs|component-logs|configure|access|wechat|bili|xhs|release'
+  echo '用法：bash fishctl up|down|restart|status|logs|component-logs|configure|access|console|wechat|bili|xhs|release'
   exit 0
 fi
 if [[ "$fish_action" = configure || "$fish_action" = config ]]; then exec python3 scripts/configure.py "$@"; fi
 if [[ "$fish_action" = release ]]; then exec python3 scripts/export-source.py "$@"; fi
 if [[ "$fish_action" = access ]]; then exec python3 scripts/access-info.py "$@"; fi
+# The console runs on the host and calls back into fishctl, so it must start even while Docker is down.
+if [[ "$fish_action" = console ]]; then exec python3 scripts/fish-console.py "$@"; fi
 engine=(docker)
 if ! docker info >/dev/null 2>&1; then
   if command -v sudo >/dev/null && sudo docker info >/dev/null 2>&1; then engine=(sudo docker)
@@ -36,5 +38,5 @@ case "$fish_action" in
   wechat) "${compose[@]}" exec -T fish node scripts/wechat-admin.mjs "$@" ;;
   bili) "${compose[@]}" exec -T fish python scripts/bilibili-admin.py "$@" ;;
   xhs) "${compose[@]}" exec -T fish python scripts/xiaohongshu-admin.py "$@" ;;
-  *) echo '用法：bash fishctl up|down|restart|status|logs|configure|access|wechat|bili|xhs|release' >&2; exit 2 ;;
+  *) echo '用法：bash fishctl up|down|restart|status|logs|configure|access|console|wechat|bili|xhs|release' >&2; exit 2 ;;
 esac
