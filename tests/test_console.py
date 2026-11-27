@@ -128,15 +128,18 @@ class ConsoleTests(unittest.TestCase):
         (root / 'host.log').write_text('native line\n')
         (root / 'data/console').mkdir(parents=True)
         (root / 'data/console/console.json').write_text(json.dumps({'mode': 'native', 'dataDir': 'data',
-            'logs': [{'id': 'dsh', 'label': 'DSH', 'path': str(root / 'host.log')}, {'id': '../bad', 'path': '/etc/passwd'}],
+            'logs': [{'id': 'dsh', 'label': 'DSH', 'path': str(root / 'host.log')}, {'id': '../bad', 'path': '/etc/passwd'},
+                     {'id': 'live', 'process': 'sleep ' + nap}],
             'processes': [{'id': 'sleeper', 'label': '测试进程', 'match': 'sleep ' + nap}],
             'actions': [{'id': 'hello', 'label': '问候', 'argv': ['sh', '-c', 'echo native-ok'], 'mutating': False},
                         {'id': 'shell', 'argv': 'rm -rf /'}]}))
-        sleeper = subprocess.Popen(['sleep', nap])
+        out = (root / 'sleeper.out').open('w'); out.write('from stdout\n'); out.flush()
+        sleeper = subprocess.Popen(['sleep', nap], stdout=out)
+        out.close()
         try:
             settings = console_mod.Settings.load(['unused'])
             self.assertEqual(settings.mode, 'native')
-            self.assertEqual(list(settings.logs), ['dsh'])
+            self.assertEqual(list(settings.logs), ['dsh', 'live'])
             self.assertEqual(list(settings.actions), ['hello'])
             self.console.settings = settings
             self.console.jobs.actions = settings.actions
@@ -147,6 +150,7 @@ class ConsoleTests(unittest.TestCase):
             self.assertTrue(proc['running']); self.assertEqual(proc['pid'], sleeper.pid)
             self.assertNotIn(nap, json.dumps(body))
             self.assertEqual(self.call('/api/logs?source=dsh')[1]['lines'], ['native line'])
+            self.assertEqual(self.call('/api/logs?source=live')[1]['lines'], ['from stdout'])
             self.assertEqual(self.call('/api/actions/status', 'POST')[0], 404)
             code, job = self.call('/api/actions/hello', 'POST')
             self.assertEqual(code, 202)

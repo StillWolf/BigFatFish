@@ -122,8 +122,13 @@ class Settings:
         if isinstance(raw.get('logs'), list):
             logs = {}
             for row in raw['logs']:
-                if isinstance(row, dict) and ID_RE.match(str(row.get('id', ''))) and isinstance(row.get('path'), str):
+                if not (isinstance(row, dict) and ID_RE.match(str(row.get('id', '')))):
+                    continue
+                if isinstance(row.get('path'), str):
                     logs[row['id']] = {'label': str(row.get('label') or row['id']), 'path': project_path(row['path'])}
+                elif len(str(row.get('process', ''))) >= 4:
+                    # Follow whatever file the running process writes its stdout to.
+                    logs[row['id']] = {'label': str(row.get('label') or row['id']), 'process': str(row['process'])}
         else:
             logs = {k: {'label': v, 'path': data_dir / 'logs' / (k + '.log')} for k, v in LOG_COMPONENTS.items()}
         if mode == 'docker':
@@ -199,6 +204,28 @@ def read_events(data_dir, limit=80):
         if isinstance(row, dict):
             events.append({k: row.get(k) for k in ('at', 'component', 'state')})
     return events[::-1]
+
+
+def process_stdout(match, proc=Path('/proc')):
+    """Regular file behind stdout of the oldest process whose command line contains `match`."""
+    best = None
+    try:
+        entries = [p for p in proc.iterdir() if p.name.isdigit() and int(p.name) != os.getpid()]
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            command = (entry / 'cmdline').read_bytes().replace(b'\0', b' ').decode('utf8', 'replace')
+            if match not in command or 'fish-console' in command:
+                continue
+            stat = (entry / 'stat').read_text()
+            started = int(stat[stat.rindex(')') + 2:].split()[19])
+            target = Path(os.readlink(entry / 'fd/1'))
+        except (OSError, ValueError, IndexError):
+            continue
+        if target.is_absolute() and target.is_file() and (best is None or started < best[0]):
+            best = (started, target)
+    return best[1] if best else None
 
 
 def scan_processes(patterns, proc=Path('/proc')):
@@ -478,6 +505,12 @@ class Console:
     def logs(self, source, lines):
         lines = max(10, min(MAX_LOG_LINES, lines))
         entry = self.settings.logs[source]  # KeyError for unknown sources
+        if 'process' in entry:
+            path = process_stdout(entry['process'])
+            rows = tail_lines(path, lines) if path else None
+            if rows is None:
+                return {'source': source, 'available': False, 'lines': [], 'error': '进程未运行或输出不是文件'}
+            return {'source': source, 'available': True, 'file': path.name, 'lines': [self.redact(r) for r in rows]}
         if 'path' in entry:
             rows = tail_lines(entry['path'], lines)
             if rows is None:

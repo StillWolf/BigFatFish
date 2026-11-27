@@ -156,6 +156,7 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
       <label><input type="checkbox" id="logOnlyMatch"> 只看匹配</label>
       <label><input type="checkbox" id="logFollow" checked> 跟随（5 秒）</label>
       <button class="btn" id="logLoad" type="button">读取</button>
+      <span class="note" id="logFile" style="margin:0"></span>
     </div>
     <pre class="term" id="logView">选择日志来源后读取。</pre>
     <div class="note">已屏蔽本机 .env 与环境变量中的口令和常见凭据格式。</div>
@@ -346,6 +347,7 @@ async function loadLogs() {
     const view = $('#logView'), atBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
     const q = $('#logFilter').value.trim().toLowerCase(), only = $('#logOnlyMatch').checked;
     if (!r.available) view.replaceChildren(r.error || '这个日志暂不存在（组件可能未启用或尚未启动）。');
+    $('#logFile').textContent = r.file ? '当前文件：' + r.file : '';
     else {
       const rows = r.lines.filter(l => !only || !q || l.toLowerCase().includes(q));
       view.replaceChildren(...rows.map(line => {
