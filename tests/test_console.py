@@ -174,6 +174,10 @@ class ConsoleTests(unittest.TestCase):
             req = urllib.request.Request(f'http://127.0.0.1:{self.port}/api/qq-login-qr', headers={'Authorization': 'Bearer ' + TOKEN})
             with self.opener.open(req, timeout=10) as r:
                 self.assertEqual((r.headers['Content-Type'], r.read()), ('image/png', b'\x89PNG fake'))
+            (root / 'data/health/status.json').write_text(json.dumps({'qq': {'state': 'online'}}))
+            self.assertIsNone(self.call('/api/overview')[1]['qqLogin']['qrUpdatedAt'])
+            self.assertEqual(self.call('/api/qq-login-qr')[0], 404)
+            (root / 'data/health/status.json').write_text(json.dumps({'qq': {'state': 'offline'}}))
             old = time.time() - 600
             os.utime(root / 'qr.png', (old, old))
             self.assertEqual(self.call('/api/qq-login-qr', token='')[0], 401)
@@ -187,6 +191,31 @@ class ConsoleTests(unittest.TestCase):
             self.assertIn('native-ok', job['output'])
         finally:
             sleeper.kill(); sleeper.wait()
+
+    def test_diary_shows_shared_text_and_only_private_metadata(self):
+        root = Path(self.tmp.name)
+        state, shared, private = root / 'state', root / 'shared', root / 'private'
+        for d in (state, shared, private): d.mkdir()
+        for book in ('shared', 'private'):
+            (state / f'2026-11-27-{book}.json').write_text(json.dumps({'date': '2026-11-27', 'book': book, 'stage': 'final',
+                'characters': 12, 'factCount': 3, 'writtenAt': '2026-11-27T22:50:00+08:00', 'sha256': 'x'}))
+        (state / 'runtime.json').write_text(json.dumps({'nextScheduledAt': '2026-11-28T22:50:00+08:00', 'pid': 1}))
+        (shared / '2026-11-27.md').write_text('# 2026-11-27 · 晴天\n\n今天吃了鱼。\n')
+        (private / '2026-11-27.md').write_text('# 2026-11-27 · 秘密\n\nsecret-private-text\n')
+        self.console.settings.diary = {'stateDir': state, 'sharedDir': shared, 'privateDir': private, 'privateReadable': False}
+        code, index = self.call('/api/diary')
+        self.assertEqual(code, 200)
+        self.assertEqual(index['days'][0]['private']['characters'], 12)
+        self.assertNotIn('sha256', json.dumps(index)); self.assertNotIn('secret', json.dumps(index))
+        code, entry = self.call('/api/diary/shared/2026-11-27')
+        self.assertEqual((code, entry['title'], entry['text']), (200, '2026-11-27 · 晴天', '今天吃了鱼。'))
+        self.assertEqual(self.call('/api/diary/private/2026-11-27')[0], 403)
+        self.assertEqual(self.call('/api/diary/shared/../x')[0], 404)
+        self.assertEqual(self.call('/api/diary/shared/2026-01-01')[0], 404)
+        self.assertEqual(self.call('/api/diary/other/2026-11-27')[0], 400)
+        self.assertEqual(self.call('/api/diary/shared/2026-11-27', token='')[0], 401)
+        self.console.settings.diary['privateReadable'] = True
+        self.assertEqual(self.call('/api/diary/private/2026-11-27')[1]['text'], 'secret-private-text')
 
     def test_token_file_is_private(self):
         os.environ.pop('FISH_CONSOLE_TOKEN', None)

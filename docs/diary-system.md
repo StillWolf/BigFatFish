@@ -4,6 +4,7 @@
 
 - 可分享本：仅配置qq.family中的家人在准确账号的私聊里，通过 `/日记` / `qq_diary_read` 查看。
 - 私密本：仅独立写作进程回顾同册历史，不提供聊天读取/发送入口，也不进入共享本素材。
+- 控制台（`bash fishctl console`）的日记页显示两本的写作记录和共享本正文；私密本正文仅在部署者于私有 `data/console/console.json` 设 `diary.privateReadable` 后显示，仍不进入聊天。
 - 不采集原始聊天记录、他人隐私或凭据，写好不主动通知。
 
 共享本在data/app/qq-bridge/diary-shared，私密本在data/dsh/private/fish-private-diary。后者只挂载到应用容器；目录700、文件600。该边界不是对整台机器管理员的磁盘加密。

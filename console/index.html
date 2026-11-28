@@ -71,6 +71,14 @@ pre.term mark{background:#5a4a12;color:#ffe9a8}
 .joblist tr{cursor:pointer}.joblist tr.sel td{background:var(--accent-soft)}
 .note{color:var(--muted);font-size:12px;margin-top:8px}
 .login[hidden]{display:none}
+.diary{display:grid;gap:12px;grid-template-columns:minmax(280px,1fr) minmax(0,2fr);align-items:start}
+@media (max-width:900px){.diary{grid-template-columns:1fr}}
+.daylist{max-height:74vh;overflow:auto;padding:6px 10px}
+.daylist tbody tr{cursor:pointer}.daylist tbody tr:hover td{background:var(--off-soft)}.daylist tr.sel td{background:var(--accent-soft)}
+#bookSwitch .btn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.entry article h3{font-size:19px;margin:4px 0 6px}
+.entry .meta{color:var(--muted);font-size:12px;margin-bottom:16px}
+.entry .body{white-space:pre-wrap;font-size:15px;line-height:1.9;max-width:44em}
 .login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:10}
 .login form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:28px;width:min(400px,92vw);display:grid;gap:12px}
 .login h1{margin:0;font-size:18px}
@@ -106,6 +114,7 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
     </div>
     <nav role="tablist">
       <button role="tab" data-tab="overview" aria-selected="true">概览</button>
+      <button role="tab" data-tab="diary" aria-selected="false">日记</button>
       <button role="tab" data-tab="logs" aria-selected="false">日志</button>
       <button role="tab" data-tab="control" aria-selected="false">控制</button>
     </nav>
@@ -154,6 +163,20 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:18px 
         <h2>管理入口</h2>
         <div class="card"><div class="links" id="links"></div>
           <div class="note">链接指向部署机的回环地址；远程访问需 SSH 转发对应端口。</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-diary" hidden>
+    <div class="note" id="diaryInfo" style="margin:0 0 12px"></div>
+    <div class="diary">
+      <div class="card daylist"><table><thead><tr><th>日期</th><th>共享本</th><th>私密本</th></tr></thead><tbody id="diaryDays"></tbody></table></div>
+      <div class="card entry">
+        <div class="toolbar" id="bookSwitch">
+          <button class="btn" type="button" data-book="shared">共享本</button>
+          <button class="btn" type="button" data-book="private">私密本</button>
+        </div>
+        <div id="diaryEntry"><div class="empty">选择左侧日期查看。</div></div>
       </div>
     </div>
   </section>
@@ -239,7 +262,7 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
   tab = b.dataset.tab;
   document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-selected', x === b));
   document.querySelectorAll('main > section').forEach(s => s.hidden = s.id !== 'tab-' + tab);
-  if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs();
+  if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs(); if (tab === 'diary') loadDiary();
 }));
 
 // ---------- overview ----------
@@ -364,6 +387,49 @@ async function loadOverview() {
   catch (e) { if (e.message !== 'unauthorized') { $('#overall').className = 'pill bad'; $('#overall').textContent = '控制台连接失败'; } }
 }
 
+// ---------- diary ----------
+let diary = null, diaryDay = null, diaryBook = 'shared';
+const STAGE = {final: ['定稿', 'ok'], draft: ['草稿', 'warn']};
+function bookCell(b) {
+  if (!b || (!b.stage && !b.exists)) return el('td', {class: 'empty', text: '—'});
+  const [txt, lvl] = STAGE[b.stage] || [b.exists ? '已写' : (b.stage || '—'), b.exists ? 'ok' : ''];
+  return el('td', {}, el('span', {class: 'pill ' + lvl, text: txt}), b.characters ? ' ' + fmtNum(b.characters) + ' 字' : '');
+}
+async function loadDiary() {
+  try { diary = await api('/api/diary'); } catch (e) { if (e.message !== 'unauthorized') $('#diaryInfo').textContent = '读取失败：' + e.message; return; }
+  const svc = diary.service || {};
+  $('#diaryInfo').textContent = !diary.configured ? '没有找到日记目录。' :
+    `每天约 22:40—22:50 整理一次，写好不主动发送。` + (svc.nextScheduledAt ? `下次整理：${new Date(svc.nextScheduledAt).toLocaleString('zh-CN', {hour12: false})}。` : '') +
+    ` 共 ${diary.days.length} 天。`;
+  if (!diaryDay && diary.days.length) diaryDay = diary.days[0].date;
+  $('#diaryDays').replaceChildren(...(diary.days.length ? diary.days.map(d => el('tr', {class: d.date === diaryDay ? 'sel' : '',
+    onclick: () => { diaryDay = d.date; loadDiary(); }}, el('td', {text: d.date}), bookCell(d.shared), bookCell(d.private))) :
+    [el('tr', {}, el('td', {colspan: 3, class: 'empty', text: '还没有日记'}))]));
+  showEntry();
+}
+async function showEntry() {
+  document.querySelectorAll('#bookSwitch .btn').forEach(b => b.classList.toggle('on', b.dataset.book === diaryBook));
+  const box = $('#diaryEntry'), day = (diary?.days || []).find(d => d.date === diaryDay);
+  if (!day) return box.replaceChildren(el('div', {class: 'empty', text: '选择左侧日期查看。'}));
+  const meta = day[diaryBook] || {};
+  const metaLine = [meta.characters ? fmtNum(meta.characters) + ' 字' : null, meta.factCount !== undefined && meta.factCount !== null ? '依据 ' + meta.factCount + ' 条当天素材' : null,
+    meta.writtenAt ? '写于 ' + new Date(meta.writtenAt).toLocaleString('zh-CN', {hour12: false}) : null, STAGE[meta.stage]?.[0]].filter(Boolean).join(' · ');
+  if (diaryBook === 'private' && !diary.privateReadable) {
+    return box.replaceChildren(el('article', {}, el('h3', {text: diaryDay + ' · 私密本'}), el('div', {class: 'meta', text: metaLine || '这天没有写'}),
+      el('p', {class: 'note', text: '私密本按设计只给她自己回顾，不提供读取入口；控制台只显示写作记录。'})));
+  }
+  box.replaceChildren(el('div', {class: 'empty', text: '读取中…'}));
+  try {
+    const r = await api(`/api/diary/${diaryBook}/${diaryDay}`);
+    if (diaryDay !== r.date) return;
+    box.replaceChildren(el('article', {}, el('h3', {text: r.title || r.date}), el('div', {class: 'meta', text: r.date + (metaLine ? ' · ' + metaLine : '')}),
+      el('div', {class: 'body', text: r.text})));
+  } catch (e) {
+    if (e.message !== 'unauthorized') box.replaceChildren(el('div', {class: 'empty', text: e.status === 404 ? '这天没有这本日记。' : '读取失败：' + e.message}));
+  }
+}
+document.querySelectorAll('#bookSwitch .btn').forEach(b => b.addEventListener('click', () => { diaryBook = b.dataset.book; showEntry(); }));
+
 // ---------- logs ----------
 let logTimer = null;
 async function loadLogs() {
@@ -450,7 +516,7 @@ async function loadJobs() {
 let overviewTimer = null;
 function schedule() { clearInterval(overviewTimer); if ($('#autoRefresh').checked) overviewTimer = setInterval(() => { if (!document.hidden) loadOverview(); }, 15000); }
 $('#autoRefresh').addEventListener('change', schedule);
-$('#refreshBtn').addEventListener('click', () => { loadOverview(); if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs(); });
+$('#refreshBtn').addEventListener('click', () => { loadOverview(); if (tab === 'logs') loadLogs(); if (tab === 'control') loadJobs(); if (tab === 'diary') loadDiary(); });
 
 async function boot() {
   const meta = await api('/api/actions');

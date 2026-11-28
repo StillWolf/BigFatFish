@@ -91,6 +91,8 @@ location ^~ /fish/ {
 
 - `qqLoginQr`：NapCat 保存登录二维码的位置（如 `napcat/cache/qrcode.png`）。QQ 离线且二维码是 3 分钟内生成的时，概览页顶部直接显示二维码，用机器人账号的手机 QQ 扫码即可重新登录。
 
+- `diary`：两本日记的位置，`stateDir`（写作记录）、`sharedDir`（共享本）、`privateDir`（私密本）。日记页列出每天两本的写作记录并显示共享本正文；私密本正文默认不显示，设 `"privateReadable": true` 才开放。
+
 `console.json` 在 `data/` 下，不会进入 git 或源码包。修改后重启控制台生效。
 
 ## 参数

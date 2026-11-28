@@ -51,6 +51,8 @@ DEFAULT_PROCESSES = [
 MAX_LOG_LINES = 1000
 MAX_JOB_OUTPUT = 256 * 1024
 MAX_BODY = 4096
+DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+DIARY_BOOKS = ('shared', 'private')
 QR_MAX_AGE = 180
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_.:-]{0,47}$')
 
@@ -108,8 +110,9 @@ def project_path(value):
 class Settings:
     """Layout of the deployment; defaults describe the docker layout."""
 
-    def __init__(self, mode, data_dir, logs, processes, actions, login_qr=None):
+    def __init__(self, mode, data_dir, logs, processes, actions, login_qr=None, diary=None):
         self.mode, self.data_dir, self.login_qr = mode, data_dir, login_qr
+        self.diary = diary or {}
         self.logs = logs            # id -> {'label', 'path'} | {'label', 'container'}
         self.processes = processes  # [(id, label, match)]
         self.actions = actions      # id -> {'label', 'argv', 'group', 'timeout', 'mutating', 'confirm', 'command'}
@@ -153,7 +156,15 @@ class Settings:
             actions = {k: {'label': v[0], 'argv': fishctl + v[1], 'group': v[2], 'timeout': v[3], 'mutating': v[4],
                            'confirm': v[5], 'command': 'fishctl ' + ' '.join(v[1])} for k, v in ACTIONS.items()}
         login_qr = project_path(raw['qqLoginQr']) if isinstance(raw.get('qqLoginQr'), str) else None
-        return cls(mode, data_dir, logs, processes, actions, login_qr)
+        diary_raw = raw.get('diary') if isinstance(raw.get('diary'), dict) else {}
+        defaults = ({'stateDir': 'data/app/diary-service', 'sharedDir': 'data/app/qq-bridge/diary-shared',
+                     'privateDir': 'data/dsh/private/fish-private-diary'} if mode == 'docker' else
+                    {'stateDir': 'data/diary-service', 'sharedDir': 'data/qq-bridge/diary-shared'})
+        diary = {key: project_path(diary_raw[key] if isinstance(diary_raw.get(key), str) else defaults[key])
+                 for key in ('stateDir', 'sharedDir', 'privateDir') if isinstance(diary_raw.get(key), str) or key in defaults}
+        # The private book is written for the diary process itself; showing its text is an explicit opt-in.
+        diary['privateReadable'] = diary_raw.get('privateReadable') is True
+        return cls(mode, data_dir, logs, processes, actions, login_qr, diary)
 
 
 class Redactor:
@@ -489,8 +500,53 @@ class Console:
             pass
         return None, None
 
+    def diary_index(self, limit=120):
+        """Write records for both books; metadata only, never diary text."""
+        diary = self.settings.diary
+        state = diary.get('stateDir')
+        days = {}
+        if state and state.is_dir():
+            for path in state.glob('????-??-??-*.json'):
+                day, _, book = path.stem.rpartition('-')
+                if not DATE_RE.match(day) or book not in DIARY_BOOKS:
+                    continue
+                row = read_json(path, limit=100_000)
+                days.setdefault(day, {})[book] = {k: row.get(k) for k in ('stage', 'characters', 'factCount', 'writtenAt')}
+        for book, key in (('shared', 'sharedDir'), ('private', 'privateDir')):
+            root = diary.get(key)
+            if root and root.is_dir():
+                try:
+                    for path in root.glob('????-??-??.md'):
+                        if DATE_RE.match(path.stem):
+                            days.setdefault(path.stem, {}).setdefault(book, {})['exists'] = True
+                except OSError:
+                    pass
+        runtime = read_json(state / 'runtime.json') if state else {}
+        return {
+            'configured': bool(state),
+            'service': {k: runtime.get(k) for k in ('updatedAt', 'nextScheduledAt', 'sendsMessages')},
+            'privateReadable': diary.get('privateReadable', False),
+            'days': [{'date': d, **days[d]} for d in sorted(days, reverse=True)[:limit]],
+        }
+
+    def diary_entry(self, book, day):
+        if book not in DIARY_BOOKS or not DATE_RE.match(day):
+            raise KeyError(book)
+        if book == 'private' and not self.settings.diary.get('privateReadable'):
+            raise PermissionError(book)
+        root = self.settings.diary.get('sharedDir' if book == 'shared' else 'privateDir')
+        path = root / (day + '.md') if root else None
+        if not path or path.is_symlink() or not path.is_file() or path.stat().st_size > 512_000:
+            return None
+        text = path.read_text(encoding='utf8', errors='replace')
+        first, _, rest = text.partition('\n')
+        title = first[2:].strip() if first.startswith('# ') else ''
+        return {'date': day, 'book': book, 'title': title, 'text': (rest if title else text).strip()}
+
     def overview(self):
         native = self.settings.mode == 'native'
+        monitor = self.monitor_status()
+        qq_online = (monitor['status'].get('qq') or {}).get('state') == 'online'
         runtime = {} if native else read_json(self.settings.data_dir / 'runtime.json')
         services = runtime.get('services') if isinstance(runtime.get('services'), dict) else {}
         links = [
@@ -504,7 +560,7 @@ class Console:
         return {
             'now': time.time(),
             'mode': self.settings.mode,
-            'monitor': self.monitor_status(),
+            'monitor': monitor,
             'containers': {'available': False, 'items': []} if native else self.docker.containers(),
             'supervisor': {'updatedAt': runtime.get('updatedAt'),
                            'services': {str(k): {'running': bool(v.get('running')), 'exitCode': v.get('exitCode')}
@@ -514,7 +570,8 @@ class Console:
             'events': read_events(self.settings.data_dir),
             'links': links,
             'busy': (self.jobs.busy() or {}).get('label'),
-            'qqLogin': {'qrUpdatedAt': self.login_qr()[1]},
+            # Once QQ is back online the last QR is meaningless; stop offering it.
+            'qqLogin': {'qrUpdatedAt': None if qq_online else self.login_qr()[1]},
         }
 
     def logs(self, source, lines):
@@ -621,8 +678,20 @@ def make_handler(console):
                     except KeyError:
                         return self.send(400, {'error': '未知日志来源'})
                 if method == 'GET' and path == '/api/qq-login-qr':
-                    qr, _ = console.login_qr()
+                    qq = (console.monitor_status()['status'].get('qq') or {}).get('state')
+                    qr, _ = (None, None) if qq == 'online' else console.login_qr()
                     return self.send(200, qr.read_bytes(), 'image/png') if qr else self.send(404, {'error': '当前没有有效的登录二维码'})
+                if method == 'GET' and path == '/api/diary':
+                    return self.send(200, console.diary_index())
+                if method == 'GET' and path.startswith('/api/diary/'):
+                    parts = path.split('/')
+                    try:
+                        entry = console.diary_entry(*parts[3:5]) if len(parts) == 5 else None
+                    except KeyError:
+                        return self.send(400, {'error': '日期或日记本不正确'})
+                    except PermissionError:
+                        return self.send(403, {'error': '私密本不在控制台展示正文'})
+                    return self.send(200, entry) if entry else self.send(404, {'error': '这天没有这本日记'})
                 if method == 'GET' and path == '/api/jobs':
                     return self.send(200, {'jobs': console.jobs.list()})
                 if method == 'GET' and path.startswith('/api/jobs/'):
