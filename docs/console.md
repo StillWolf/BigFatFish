@@ -46,7 +46,7 @@ ssh -N -L 18190:127.0.0.1:18190 user@your-server
 bash fishctl console --allow-host fish.example.com
 ```
 
-由反向代理负责 TLS 和额外的访问控制。直接 `--bind 0.0.0.0` 会以明文传输口令，启动时会给出警告。
+由反向代理负责 TLS 和额外的访问控制。如果网关已有自己的登录，可以让代理代填口令，页面就不会再询问：在 location 里加 `proxy_set_header Authorization "Bearer <口令>";`，并把该配置文件设为仅 root 可读。控制台端口本身仍需要口令。直接 `--bind 0.0.0.0` 会以明文传输口令，启动时会给出警告。
 
 **挂在已有网关的子路径下**：页面使用相对地址，可以由反向代理挂在 `/fish/` 等前缀下。Nginx 示例（`auth_request` 一行换成网关已有的登录校验；没有的话去掉）：
 

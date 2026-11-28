@@ -208,8 +208,8 @@ if (hash.get('token')) { token = hash.get('token'); sessionStorage.setItem(KEY, 
 
 async function api(path, opts = {}) {
   // Relative URL so the page also works behind a reverse-proxy prefix such as /fish/.
-  const r = await fetch(path.replace(/^\//, ''), {...opts, cache: 'no-store', headers: {Authorization: 'Bearer ' + token, ...(opts.headers || {})}});
-  if (r.status === 401) { showLogin('口令无效或已更换'); throw new Error('unauthorized'); }
+  const r = await fetch(path.replace(/^\//, ''), {...opts, cache: 'no-store', headers: {...(token ? {Authorization: 'Bearer ' + token} : {}), ...(opts.headers || {})}});
+  if (r.status === 401) { showLogin(token ? '口令无效或已更换' : ''); throw new Error('unauthorized'); }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(body.error || ('HTTP ' + r.status)), {status: r.status});
   return body;
@@ -430,9 +430,11 @@ async function boot() {
   actions = meta.actions;
   $('#logSource').replaceChildren(...meta.logs.map(s => el('option', {value: s.id, text: s.label})));
   renderActions(null);
+  $('#logoutBtn').hidden = !token;  // behind a proxy that supplies auth there is nothing to sign out of
   await loadOverview(); loadJobs(); schedule();
 }
-if (!token) showLogin(); else boot().catch(() => {});
+// Try without a stored token first: a reverse proxy may add the credential; a 401 brings up the form.
+boot().catch(() => {});
 </script>
 </body>
 </html>
