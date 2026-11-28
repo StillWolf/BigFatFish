@@ -144,6 +144,7 @@ class ConsoleTests(unittest.TestCase):
             'logs': [{'id': 'dsh', 'label': 'DSH', 'path': str(root / 'host.log')}, {'id': '../bad', 'path': '/etc/passwd'},
                      {'id': 'live', 'process': 'sleep ' + nap}],
             'processes': [{'id': 'sleeper', 'label': '测试进程', 'match': 'sleep ' + nap}],
+            'qqLoginQr': 'qr.png',
             'actions': [{'id': 'hello', 'label': '问候', 'argv': ['sh', '-c', 'echo native-ok'], 'mutating': False},
                         {'id': 'shell', 'argv': 'rm -rf /'}]}))
         out = (root / 'sleeper.out').open('w'); out.write('from stdout\n'); out.flush()
@@ -165,6 +166,18 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(self.call('/api/logs?source=dsh')[1]['lines'], ['native line'])
             self.assertEqual(self.call('/api/logs?source=live')[1]['lines'], ['from stdout'])
             self.assertEqual(self.call('/api/actions/status', 'POST')[0], 404)
+            self.assertIsNone(body['qqLogin']['qrUpdatedAt'])
+            self.assertEqual(self.call('/api/qq-login-qr')[0], 404)
+            (root / 'qr.png').write_bytes(b'\x89PNG fake')
+            _, body = self.call('/api/overview')
+            self.assertIsNotNone(body['qqLogin']['qrUpdatedAt'])
+            req = urllib.request.Request(f'http://127.0.0.1:{self.port}/api/qq-login-qr', headers={'Authorization': 'Bearer ' + TOKEN})
+            with self.opener.open(req, timeout=10) as r:
+                self.assertEqual((r.headers['Content-Type'], r.read()), ('image/png', b'\x89PNG fake'))
+            old = time.time() - 600
+            os.utime(root / 'qr.png', (old, old))
+            self.assertEqual(self.call('/api/qq-login-qr', token='')[0], 401)
+            self.assertEqual(self.call('/api/qq-login-qr')[0], 404)
             code, job = self.call('/api/actions/hello', 'POST')
             self.assertEqual(code, 202)
             for _ in range(100):

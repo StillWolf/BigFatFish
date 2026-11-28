@@ -51,6 +51,7 @@ DEFAULT_PROCESSES = [
 MAX_LOG_LINES = 1000
 MAX_JOB_OUTPUT = 256 * 1024
 MAX_BODY = 4096
+QR_MAX_AGE = 180
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_.:-]{0,47}$')
 
 # id: (label, fishctl args, group, timeout seconds, mutating, confirm text)
@@ -107,8 +108,8 @@ def project_path(value):
 class Settings:
     """Layout of the deployment; defaults describe the docker layout."""
 
-    def __init__(self, mode, data_dir, logs, processes, actions):
-        self.mode, self.data_dir = mode, data_dir
+    def __init__(self, mode, data_dir, logs, processes, actions, login_qr=None):
+        self.mode, self.data_dir, self.login_qr = mode, data_dir, login_qr
         self.logs = logs            # id -> {'label', 'path'} | {'label', 'container'}
         self.processes = processes  # [(id, label, match)]
         self.actions = actions      # id -> {'label', 'argv', 'group', 'timeout', 'mutating', 'confirm', 'command'}
@@ -151,7 +152,8 @@ class Settings:
         else:
             actions = {k: {'label': v[0], 'argv': fishctl + v[1], 'group': v[2], 'timeout': v[3], 'mutating': v[4],
                            'confirm': v[5], 'command': 'fishctl ' + ' '.join(v[1])} for k, v in ACTIONS.items()}
-        return cls(mode, data_dir, logs, processes, actions)
+        login_qr = project_path(raw['qqLoginQr']) if isinstance(raw.get('qqLoginQr'), str) else None
+        return cls(mode, data_dir, logs, processes, actions, login_qr)
 
 
 class Redactor:
@@ -475,6 +477,18 @@ class Console:
         except (OSError, ValueError, urllib.error.URLError):
             return {'reachable': False, 'status': read_json(self.settings.data_dir / 'health/status.json')}
 
+    def login_qr(self):
+        """NapCat's current login QR image, only while it is fresh (NapCat renews it about every 2 minutes)."""
+        path = self.settings.login_qr
+        try:
+            if path and not path.is_symlink():
+                stat = path.stat()
+                if stat.st_size < 2_000_000 and time.time() - stat.st_mtime < QR_MAX_AGE:
+                    return path, stat.st_mtime
+        except OSError:
+            pass
+        return None, None
+
     def overview(self):
         native = self.settings.mode == 'native'
         runtime = {} if native else read_json(self.settings.data_dir / 'runtime.json')
@@ -500,6 +514,7 @@ class Console:
             'events': read_events(self.settings.data_dir),
             'links': links,
             'busy': (self.jobs.busy() or {}).get('label'),
+            'qqLogin': {'qrUpdatedAt': self.login_qr()[1]},
         }
 
     def logs(self, source, lines):
@@ -565,7 +580,7 @@ def make_handler(console):
             self.send_header('Referrer-Policy', 'no-referrer')
             if kind.startswith('text/html'):
                 self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                                 "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+                                 "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -605,6 +620,9 @@ def make_handler(console):
                         return self.send(200, console.logs(source, lines))
                     except KeyError:
                         return self.send(400, {'error': '未知日志来源'})
+                if method == 'GET' and path == '/api/qq-login-qr':
+                    qr, _ = console.login_qr()
+                    return self.send(200, qr.read_bytes(), 'image/png') if qr else self.send(404, {'error': '当前没有有效的登录二维码'})
                 if method == 'GET' and path == '/api/jobs':
                     return self.send(200, {'jobs': console.jobs.list()})
                 if method == 'GET' and path.startswith('/api/jobs/'):
