@@ -13,6 +13,7 @@ Two layouts are supported:
 """
 import argparse
 from collections import deque
+import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -54,6 +55,8 @@ MAX_BODY = 4096
 DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 DIARY_BOOKS = ('shared', 'private')
 QR_MAX_AGE = 180
+QR_REFRESH_AFTER = 90      # ask NapCat for a new QR once the current one is this old
+QR_REFRESH_MIN_GAP = 60    # never ask more often than this
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_.:-]{0,47}$')
 
 # id: (label, fishctl args, group, timeout seconds, mutating, confirm text)
@@ -110,8 +113,8 @@ def project_path(value):
 class Settings:
     """Layout of the deployment; defaults describe the docker layout."""
 
-    def __init__(self, mode, data_dir, logs, processes, actions, login_qr=None, diary=None):
-        self.mode, self.data_dir, self.login_qr = mode, data_dir, login_qr
+    def __init__(self, mode, data_dir, logs, processes, actions, login_qr=None, diary=None, napcat=None):
+        self.mode, self.data_dir, self.login_qr, self.napcat = mode, data_dir, login_qr, napcat
         self.diary = diary or {}
         self.logs = logs            # id -> {'label', 'path'} | {'label', 'container'}
         self.processes = processes  # [(id, label, match)]
@@ -164,7 +167,11 @@ class Settings:
                  for key in ('stateDir', 'sharedDir', 'privateDir') if isinstance(diary_raw.get(key), str) or key in defaults}
         # The private book is written for the diary process itself; showing its text is an explicit opt-in.
         diary['privateReadable'] = diary_raw.get('privateReadable') is True
-        return cls(mode, data_dir, logs, processes, actions, login_qr, diary)
+        webui = raw.get('napcatWebui') if isinstance(raw.get('napcatWebui'), dict) else {}
+        napcat = None
+        if isinstance(webui.get('url'), str) and isinstance(webui.get('tokenFile'), str):
+            napcat = {'url': webui['url'].rstrip('/'), 'tokenFile': project_path(webui['tokenFile'])}
+        return cls(mode, data_dir, logs, processes, actions, login_qr, diary, napcat)
 
 
 class Redactor:
@@ -458,6 +465,63 @@ def is_loopback(host):
         return host == 'localhost'
 
 
+class NapcatWebui:
+    """Minimal client for NapCat's WebUI login API: read login status and ask for a fresh QR.
+
+    It never logs in a QQ account; a new QR only becomes a login once someone scans and confirms it.
+    """
+
+    def __init__(self, url, token_file):
+        self.url, self.token_file = url, Path(token_file)
+        self.credential = None
+        self.lock = threading.Lock()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def _post(self, path, body=None, timeout=15):
+        headers = {'Content-Type': 'application/json'}
+        if self.credential:
+            headers['Authorization'] = 'Bearer ' + self.credential
+        request = urllib.request.Request(self.url + '/api' + path, data=json.dumps(body or {}).encode(), headers=headers)
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                return response.status, json.loads(response.read(1_000_000) or b'{}')
+        except urllib.error.HTTPError as error:
+            with error:
+                try:
+                    return error.code, json.loads(error.read(100_000) or b'{}')
+                except ValueError:
+                    return error.code, {}
+
+    def _login(self):
+        token = json.loads(self.token_file.read_text()).get('token') or ''
+        digest = hashlib.sha256((token + '.napcat').encode()).hexdigest()
+        self.credential = None
+        status, body = self._post('/auth/login', {'hash': digest})
+        self.credential = (body.get('data') or {}).get('Credential') if status == 200 and body.get('code') == 0 else None
+        if not self.credential:
+            raise RuntimeError('NapCat WebUI 登录失败：' + str(body.get('message') or status))
+
+    def call(self, path, timeout=15):
+        with self.lock:
+            if not self.credential:
+                self._login()
+            status, body = self._post(path, timeout=timeout)
+            if status == 401:  # credential expired: sign in again once
+                self._login()
+                status, body = self._post(path, timeout=timeout)
+        if status != 200 or body.get('code') != 0:
+            raise RuntimeError(str(body.get('message') or f'HTTP {status}'))
+        return body.get('data') or {}
+
+    def status(self):
+        data = self.call('/QQLogin/CheckLoginStatus', timeout=8)
+        return {k: data.get(k) for k in ('isLogin', 'loginPhase', 'loginError')}
+
+    def refresh_qr(self):
+        data = self.call('/QQLogin/RefreshQRcode', timeout=20)
+        return bool(data.get('qrcodeurl')) or bool(data.get('restarting'))
+
+
 class Console:
     def __init__(self, *, token, bind, port, allowed_hosts=None, fishctl=None, docker=None, settings=None):
         self.env = read_env(PROJECT / '.env')
@@ -466,6 +530,11 @@ class Console:
         self.redact = Redactor({**os.environ, **self.env, 'FISH_CONSOLE_TOKEN': token})
         self.docker = docker or Docker()
         self.jobs = Jobs(self.redact, self.settings.actions)
+        napcat = self.settings.napcat
+        self.napcat = NapcatWebui(napcat['url'], napcat['tokenFile']) if napcat else None
+        self.qr_lock = threading.Lock()
+        self.qr_last_refresh = 0.0
+        self.qr_error = ''
         hosts = set(allowed_hosts or [])
         if is_loopback(bind):
             hosts |= {f'127.0.0.1:{port}', f'localhost:{port}', f'[::1]:{port}'}
@@ -543,10 +612,44 @@ class Console:
         title = first[2:].strip() if first.startswith('# ') else ''
         return {'date': day, 'book': book, 'title': title, 'text': (rest if title else text).strip()}
 
+    def ensure_fresh_qr(self, force=False):
+        """While QQ is offline and someone is looking, keep NapCat's login QR current.
+
+        NapCat stops renewing the QR on its own after a few hours without a scan, so the
+        console asks for a new one when the current file is old. Rate-limited; never logs in.
+        """
+        if not self.napcat or not self.settings.login_qr:
+            return
+        _, mtime = self.login_qr()
+        now = time.time()
+        stale = mtime is None or now - mtime > QR_REFRESH_AFTER
+        gap = 15 if force else QR_REFRESH_MIN_GAP
+        if not (force or stale) or now - self.qr_last_refresh < gap or not self.qr_lock.acquire(blocking=False):
+            return
+        try:
+            self.qr_last_refresh = now
+            self.napcat.refresh_qr()
+            self.qr_error = ''
+            for _ in range(20):  # NapCat writes the PNG a moment after answering
+                if (self.login_qr()[1] or 0) > now - 1:
+                    break
+                time.sleep(0.25)
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError) as error:
+            self.qr_error = str(error)[:200] or type(error).__name__
+        finally:
+            self.qr_lock.release()
+
+    def qq_login_info(self, qq_state):
+        if qq_state == 'online':
+            return {'qrUpdatedAt': None, 'canRefresh': False}
+        if qq_state == 'offline':
+            self.ensure_fresh_qr()
+        return {'qrUpdatedAt': self.login_qr()[1], 'canRefresh': bool(self.napcat and self.settings.login_qr),
+                'error': self.qr_error or None}
+
     def overview(self):
         native = self.settings.mode == 'native'
         monitor = self.monitor_status()
-        qq_online = (monitor['status'].get('qq') or {}).get('state') == 'online'
         runtime = {} if native else read_json(self.settings.data_dir / 'runtime.json')
         services = runtime.get('services') if isinstance(runtime.get('services'), dict) else {}
         links = [
@@ -571,7 +674,7 @@ class Console:
             'links': links,
             'busy': (self.jobs.busy() or {}).get('label'),
             # Once QQ is back online the last QR is meaningless; stop offering it.
-            'qqLogin': {'qrUpdatedAt': None if qq_online else self.login_qr()[1]},
+            'qqLogin': self.qq_login_info((monitor['status'].get('qq') or {}).get('state')),
         }
 
     def logs(self, source, lines):
@@ -677,6 +780,14 @@ def make_handler(console):
                         return self.send(200, console.logs(source, lines))
                     except KeyError:
                         return self.send(400, {'error': '未知日志来源'})
+                if method == 'POST' and path == '/api/qq-login/refresh':
+                    qq = (console.monitor_status()['status'].get('qq') or {}).get('state')
+                    if qq == 'online':
+                        return self.send(409, {'error': 'QQ 已在线，不需要扫码'})
+                    if not console.napcat:
+                        return self.send(404, {'error': '没有配置 NapCat WebUI'})
+                    console.ensure_fresh_qr(force=True)
+                    return self.send(200, console.qq_login_info(qq))
                 if method == 'GET' and path == '/api/qq-login-qr':
                     qq = (console.monitor_status()['status'].get('qq') or {}).get('state')
                     qr, _ = (None, None) if qq == 'online' else console.login_qr()

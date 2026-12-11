@@ -133,6 +133,9 @@ td.num{font-family:var(--mono);font-size:12px;color:var(--fg-2)}
 .qr{display:flex;gap:22px;align-items:center;margin-bottom:6px;border-color:rgba(210,153,34,.35);
   background:linear-gradient(90deg,rgba(210,153,34,.08),var(--tile) 55%)}
 .qr img{width:176px;height:176px;image-rendering:pixelated;background:#fff;border-radius:10px;padding:8px;flex:none}
+.qrwait{width:176px;height:176px;flex:none;border-radius:10px;border:1px dashed var(--line-hi);display:grid;place-items:center;
+  text-align:center;padding:14px;color:var(--fg-3);font-size:12.5px}
+.qrerr{color:#ffb3ad;font-size:12.5px;margin:8px 0 0}
 .qr h3{margin:0 0 6px;font-size:17px;font-weight:600;color:var(--warn)}
 .qr p{margin:0 0 4px;color:var(--fg-2)}
 .qr strong{color:var(--fg);font-weight:600}
@@ -242,11 +245,14 @@ dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:0;margin:20px 
   <section id="tab-overview">
     <div id="banners"></div>
     <div class="card qr" id="qrBlock" hidden>
-      <img id="qrImg" alt="QQ 登录二维码">
+      <img id="qrImg" alt="QQ 登录二维码" hidden>
+      <div class="qrwait" id="qrWait">正在获取二维码…</div>
       <div>
         <h3>QQ 已离线，需要扫码登录</h3>
         <p>用登录着<strong>机器人账号</strong>的手机 QQ 扫码，并在手机上确认。</p>
-        <p class="note" style="margin:6px 0 0">二维码约 2 分钟刷新一次，本页会自动换成最新的。<span id="qrTime"></span></p>
+        <p class="note" style="margin:6px 0 0">开着这个页面时，二维码过期前会自动换新。<span id="qrTime"></span></p>
+        <p class="qrerr" id="qrErr" hidden></p>
+        <button class="btn" id="qrRefresh" type="button" hidden style="margin-top:10px">换一张二维码</button>
       </div>
     </div>
     <h2 class="sh">她现在的状态</h2>
@@ -495,11 +501,23 @@ function renderOverview(v) {
   $('#updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12: false});
 }
 
-let qrShown = null;
+let qrShown = null, qrRetry = null;
 async function renderQr(info, qqState) {
-  const show = info.qrUpdatedAt && qqState !== 'online';
+  const show = qqState === 'offline' || (info.qrUpdatedAt && qqState !== 'online');
   $('#qrBlock').hidden = !show;
-  if (!show || qrShown === info.qrUpdatedAt) return;
+  clearTimeout(qrRetry);
+  if (!show) return;
+  $('#qrRefresh').hidden = !info.canRefresh;
+  $('#qrErr').hidden = !info.error;
+  $('#qrErr').textContent = info.error ? '获取二维码失败：' + info.error : '';
+  if (!info.qrUpdatedAt) {
+    $('#qrImg').hidden = true; $('#qrWait').hidden = false; qrShown = null;
+    $('#qrWait').textContent = info.error ? '暂时没有可用的二维码' : info.canRefresh ? '正在获取二维码…' : '暂时没有可用的二维码';
+    $('#qrTime').textContent = '';
+    if (info.canRefresh && !info.error) qrRetry = setTimeout(loadOverview, 4000);  // NapCat is producing one
+    return;
+  }
+  if (qrShown === info.qrUpdatedAt) return;
   try {
     const r = await fetch('api/qq-login-qr', {cache: 'no-store', headers: token ? {Authorization: 'Bearer ' + token} : {}});
     if (!r.ok) return;
@@ -507,9 +525,16 @@ async function renderQr(info, qqState) {
     $('#qrImg').src = URL.createObjectURL(await r.blob());
     if (old.startsWith('blob:')) URL.revokeObjectURL(old);
     qrShown = info.qrUpdatedAt;
+    $('#qrImg').hidden = false; $('#qrWait').hidden = true;
     $('#qrTime').textContent = '当前二维码生成于 ' + new Date(info.qrUpdatedAt * 1000).toLocaleTimeString('zh-CN', {hour12: false}) + '。';
   } catch (_) {}
 }
+
+$('#qrRefresh').addEventListener('click', async () => {
+  const b = $('#qrRefresh'); b.disabled = true; b.textContent = '获取中…';
+  try { await api('/api/qq-login/refresh', {method: 'POST'}); } catch (e) { if (e.message !== 'unauthorized') { $('#qrErr').hidden = false; $('#qrErr').textContent = e.message; } }
+  b.disabled = false; b.textContent = '换一张二维码'; loadOverview();
+});
 
 async function loadOverview() {
   try { renderOverview(await api('/api/overview')); }

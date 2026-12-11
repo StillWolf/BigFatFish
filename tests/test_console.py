@@ -217,6 +217,59 @@ class ConsoleTests(unittest.TestCase):
         self.console.settings.diary['privateReadable'] = True
         self.assertEqual(self.call('/api/diary/private/2026-11-27')[1]['text'], 'secret-private-text')
 
+    def test_offline_qq_gets_a_fresh_qr_from_napcat(self):
+        import hashlib
+        from http.server import BaseHTTPRequestHandler
+        root = Path(self.tmp.name)
+        qr, token_file = root / 'qr.png', root / 'webui.json'
+        qr.write_bytes(b'old'); os.utime(qr, (1, 1))
+        token_file.write_text(json.dumps({'token': 'secret-webui'}))
+        status = root / 'data/app/health/status.json'
+        status.write_text(json.dumps({'qq': {'state': 'offline'}}))
+        refreshes = []
+
+        class FakeWebui(BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+                if self.path == '/api/auth/login':
+                    ok = body.get('hash') == hashlib.sha256(b'secret-webui.napcat').hexdigest()
+                    reply = {'code': 0, 'data': {'Credential': 'cred'}} if ok else {'code': -1, 'message': 'token is invalid'}
+                elif self.headers.get('Authorization') != 'Bearer cred':
+                    self.send_response(401); self.end_headers(); return
+                else:
+                    refreshes.append(self.path); qr.write_bytes(b'new')
+                    reply = {'code': 0, 'data': {'qrcodeurl': 'https://example.invalid/qr'}}
+                data = json.dumps(reply).encode()
+                self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+
+        fake = console_mod.ThreadingHTTPServer(('127.0.0.1', 0), FakeWebui)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        try:
+            self.console.settings.login_qr = qr
+            self.console.napcat = console_mod.NapcatWebui(f'http://127.0.0.1:{fake.server_address[1]}', token_file)
+            info = self.call('/api/overview')[1]['qqLogin']
+            self.assertIsNotNone(info['qrUpdatedAt']); self.assertTrue(info['canRefresh'])
+            self.assertEqual(refreshes, ['/api/QQLogin/RefreshQRcode'])
+            self.call('/api/overview')                      # fresh QR: no second request
+            self.assertEqual(len(refreshes), 1)
+            self.assertEqual(self.call('/api/qq-login/refresh', 'POST')[0], 200)  # manual, but rate-limited
+            self.assertEqual(len(refreshes), 1)
+            self.console.qr_last_refresh = 0
+            self.assertEqual(self.call('/api/qq-login/refresh', 'POST')[0], 200)
+            self.assertEqual(len(refreshes), 2)
+            token_file.write_text(json.dumps({'token': 'wrong'}))
+            self.console.napcat.credential = None; self.console.qr_last_refresh = 0; os.utime(qr, (1, 1))
+            info = self.call('/api/overview')[1]['qqLogin']
+            self.assertIn('token is invalid', info['error']); self.assertIsNone(info['qrUpdatedAt'])
+            status.write_text(json.dumps({'qq': {'state': 'online'}}))
+            self.console.qr_last_refresh = 0
+            self.assertIsNone(self.call('/api/overview')[1]['qqLogin']['qrUpdatedAt'])
+            self.assertEqual(self.call('/api/qq-login/refresh', 'POST')[0], 409)
+            self.assertEqual(len(refreshes), 2)
+        finally:
+            fake.shutdown(); fake.server_close()
+
     def test_token_file_is_private(self):
         os.environ.pop('FISH_CONSOLE_TOKEN', None)
         token, created = console_mod.load_token()
