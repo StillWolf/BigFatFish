@@ -30,6 +30,8 @@ jobs:
           node dsh-qq-onebot-bridge/test/offline-reconnect-unit.mjs
           node dsh-qq-onebot-bridge/test/xiaohongshu-unit.mjs
           node dsh-qq-onebot-bridge/test/friend-approval-unit.mjs
+          node dsh-qq-onebot-bridge/test/shared-memory-unit.mjs
+          node dsh-qq-onebot-bridge/test/shared-memory-bridge-unit.mjs
           git diff --check
       - name: Build default image
         run: docker build --build-arg INSTALL_BILIBILI=1 -t bigfatfish-ci -f deploy/Dockerfile .

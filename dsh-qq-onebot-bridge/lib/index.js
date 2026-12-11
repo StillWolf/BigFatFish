@@ -268,6 +268,7 @@ export const Config = z.object({
   imageTrashDir: z.string().default('').description('Where expired downloads go (empty = cwd/qq-trash). The trash is never auto-pruned; clean it yourself when convenient.'),
   memoryEnabled: z.boolean().default(true).description('Persist a rolling window of each chat\'s recent conversation to <cwd>/qq-memory/ and re-inject it into new sessions after host restarts, so the bot remembers previous chats. /new clears the memory for that chat.'),
   memoryMaxEntries: z.number().step(1).min(1).max(100).default(30).description('Max conversation lines kept per chat in persistent memory.'),
+  sharedMemoryEnabled: z.boolean().default(true).description('One memory across chats: register qq_memory_recall so she can look up what was said in her other chats. In a group chat it only reaches group chats and the current speaker\'s own private chat.'),
   reminderEnabled: z.boolean().default(true).description('Scheduled reminders: "30分钟后提醒我喝水" / "明天9点开会". In groups this requires @-mentioning the bot; in private chats it works directly. Reminders persist across host restarts (cwd/qq-reminders.json); /reminders lists them.'),
   reminderMaxPerChat: z.number().step(1).min(1).max(50).default(10).description('Max pending reminders per chat.'),
   rateLimitEnabled: z.boolean().default(false).description('Proactive outbound reply rate limiting (default OFF). Direct mentions, replies to this bot, private conversations and command responses are exempt. Excess proactive replies are dropped and logged.'),
